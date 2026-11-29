@@ -1,0 +1,35 @@
+{
+  "name": "atomhouse-skill",
+  "version": "0.1.0",
+  "description": "Install the AtomHouse skill for Claude Code and other agent runtimes",
+  "type": "module",
+  "bin": {
+    "atomhouse-skill": "bin/atomhouse-skill.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "atomhouse",
+    "claude",
+    "claude-code",
+    "agent",
+    "skill"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "fflate": "^0.8.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
