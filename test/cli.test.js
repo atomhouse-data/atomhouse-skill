@@ -3,16 +3,13 @@ import { test } from 'node:test'
 import { extractSkill, parseArgs, skillsDir } from '../src/cli.js'
 
 test('parses the common flags', () => {
-  const args = parseArgs(['add', '--profile', 'global', '--project', '--force'])
+  const args = parseArgs(['add', '--base-url', 'https://atomhouse.example.com', '--project', '--force'])
   assert.equal(args.command, 'add')
-  assert.equal(args.profile, 'global')
+  assert.equal(args.baseUrl, 'https://atomhouse.example.com')
   assert.equal(args.project, true)
   assert.equal(args.force, true)
 })
 
-test('rejects an unknown profile', () => {
-  assert.throws(() => parseArgs(['add', '--profile', 'moon']), /cn or global/)
-})
 
 test('extracts one skill folder and rejects traversal', () => {
   const files = {

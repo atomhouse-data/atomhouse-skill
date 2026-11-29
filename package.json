@@ -1,6 +1,6 @@
 {
   "name": "atomhouse-skill",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Install the AtomHouse skill for Claude Code and other agent runtimes",
   "type": "module",
   "bin": {

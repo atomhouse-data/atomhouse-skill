@@ -1,22 +1,36 @@
 # atomhouse-skill
 
-Install the AtomHouse skill for Claude Code and other agent runtimes:
+Install the **AtomHouse China** skill for Claude Code and other agent runtimes:
 
 ```bash
 npx atomhouse-skill add
 ```
 
-The command asks whether you use AtomHouse Cloud (global), AtomHouse Cloud
-(China), or a self-hosted instance, then downloads
-`<instance>/api/v1/skill.zip` and installs it into `~/.claude/skills/<name>`.
+This package is the domestic package. It downloads:
 
-For scripts, choose the instance explicitly:
-
-```bash
-npx atomhouse-skill add --profile global --yes
-npx atomhouse-skill add --base-url https://atomhouse.example.com --yes
-npx atomhouse-skill add --project --base-url https://atomhouse.example.com
+```text
+https://atomhouse.cn/api/v1/skill.zip
+→ atomhouse/SKILL.md
+→ ~/.claude/skills/atomhouse/
 ```
 
-The archive contains no token. The installed skill explains how to obtain one
-and to prefer a secret store over a home-directory file.
+Project-local installation:
+
+```bash
+npx atomhouse-skill add --project
+```
+
+For the international hosted service, use the dedicated package:
+
+```bash
+npx atomhouse-cloud-skill add
+```
+
+For a self-hosted instance, use an explicit base URL:
+
+```bash
+npx atomhouse-skill add --base-url https://atomhouse.example.com
+```
+
+The package contains no token. The installed skill explains how to obtain one
+and prefers a secret store over a home-directory file.
