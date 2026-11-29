@@ -1,0 +1,107 @@
+# atomhouse — publishing the app
+
+## Publishing what you build
+
+The page itself is REST — its contract is `apps/{app}/rest.md`, and everything it needs (endpoints, sign-in, CORS, why not to generate a backend) is there. From this document you only need the publishing step:
+
+```
+publish_site      { "workspace": "acme", "app": "shop", "slug": "store", "title": "Customer store" }
+upload_site_file  { "workspace": "acme", "app": "shop", "site": "store", "path": "index.html", "content": "…" }
+upload_site_file  { "workspace": "acme", "app": "shop", "site": "store", "path": "assets/app.js", "content": "…" }
+site_status       { "workspace": "acme", "app": "shop" }
+```
+
+
+- **Script runs, but nothing else loads from elsewhere.** The page is served with a
+  Content-Security-Policy that allows only what you uploaded. This is the failure that looks like a
+  broken page rather than a blocked request, so read the list before you write markup:
+
+  | Resource | Allowed | What fails silently |
+  |---|---|---|
+  | Script | `'self'` and inline `<script>` | every CDN: `unpkg.com`, `cdn.jsdelivr.net`, `code.jquery.com` |
+  | Style | `'self'` and inline `<style>` / `style="…"` | `fonts.googleapis.com`, any external stylesheet |
+  | Font | `'self'` and `data:` | Google Fonts, any hosted webfont |
+  | Image | `'self'`, `data:`, `blob:` | an `<img src="https://…">` from anywhere else |
+  | `fetch` / XHR / WebSocket | this API only | any third-party endpoint |
+
+  **Bundle what you need.** Your own `<script>` tags in the page are fine — inline or a file you
+  uploaded. External `src` is not: upload the library beside your page (`upload_site_file`) and
+  reference it with a relative path; an icon should be an inline SVG or a `data:` URI; a font should
+  be uploaded or skipped. A page that pulls Bootstrap from a CDN renders unstyled, with no error in
+  the console you would notice — the request is blocked before it is made.
+- **One exception, and it is not the default.** Script is blocked (`script-src 'none'`) only when the operator set `ATOMHOUSE_SITE_ORIGIN` **and** the site is reached at `/site/...` on the API host. If you did not set that variable, it does not apply to you. `site_status` reports the URL your site actually has.
+- **One app can have several sites.** A customer view and an admin view of the same tables are two sites, each with its own `slug` and `title`. Do not make a second app for a second URL.
+- **Files are typed by extension.** Binary (images, fonts, wasm) needs `"encoding": "base64"`.
+- **Uploading a new version is live immediately.** A site is served with
+  `cache-control: public, no-cache, must-revalidate` and an `ETag`, so a normal reload picks up the
+  file you just uploaded — there is no CDN and no stale copy to wait out. `no-cache` means "revalidate
+  before reuse", not "do not store": the browser keeps the old bytes and asks whether they changed.
+  Do not add a `?v=` cache-buster; it changes nothing and makes the URL in `site_status` disagree
+  with the one in your markup.
+- **A file is at most 8 MiB, and base64 makes the payload bigger than the file.** A 6 MiB image
+  arrives as ~8 MiB of text in one JSON string. Over that, the server refuses the whole request
+  with `limit_exceeded`. Send text as `utf8` where you can — the encoding is only for bytes that
+  are not valid UTF-8 — and split anything larger into several files rather than one upload.
+- **An oversized upload is refused, and retrying it changes nothing.** It comes back as
+  `limit_exceeded` with the reason, before anything is written. If a call returns an empty body
+  or a bare `413` instead, the request never reached the handler — that is still a size problem.
+  Halving the content is the fix; retrying the same payload is not. One retry is worth making
+  only for a connection that dropped mid-request, which looks the same from the client and is
+  the one case where the second attempt succeeds.
+- **Client-side routes work.** A path with no matching file serves the `index_file`, so `/site/{ws}/{site}/orders/42` renders the page and the page handles routing.
+- **Publishing is a decision, not a step.** Ask before `publish_site`, every time, even though
+  `unpublish_site` reverses it.
+
+A request is evaluated as **whoever is signed in** — their grants, their row filters — so a shared
+link shows a signed-in visitor nothing they could not already see.
+
+## Writing from a published page
+
+A published site reads with the visitor's cookie, but every **write** also needs a CSRF header,
+and that is the part that fails quietly: the request is refused, the page shows nothing wrong.
+
+The token comes from the sign-in response body, not from the cookie:
+
+```js
+const res = await fetch('/api/v1/auth/login', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ email, password }),
+})
+const { csrf_token } = await res.json()   // ← the token
+sessionStorage.setItem('csrf', csrf_token)
+```
+
+```js
+// On every non-GET request.
+const headers = { 'content-type': 'application/json' }
+const csrf = sessionStorage.getItem('csrf')
+if (csrf) headers['x-csrf-token'] = csrf
+await fetch('/api/v1/workspaces/<ws>/apps/<app>/tables/<t>/rows', {
+  method: 'POST', headers, body: JSON.stringify({ values }),
+})
+```
+
+`cookies.csrf` in that same response is the **name** of the cookie (`atomhouse_csrf`, or
+`atomhouse_csrf__<app>` when the sign-in was app-scoped) — it is not the token. Sending it as the
+header is the mistake that produces `403` on every write while reads keep working.
+
+If the page is served from somewhere `document.cookie` is not readable — an `iframe`, or a host
+that is not the API's own — the cookie is not available to fall back on. The stored value is.
+
+## What an anonymous visitor gets
+
+A published page is public; the API behind it is not. With no session cookie:
+
+- `GET …/tables/{t}/rows` and `…/query` answer `401 unauthenticated`.
+- The page itself is served, so it renders — which is why "the site is up" proves nothing about
+  the data.
+- Anything a visitor should be able to see has to be **published as static files** or written into
+  the page itself. There is no "public function": `deploy_function` has no such flag, and a
+  function runs as its caller, so a visitor with no session has no identity to run it as.
+- Do not put a token in the page to work around this. It is readable by everyone who loads it,
+  and it is your token.
+
+Design for this deliberately: a landing page that shows anonymous content and asks for sign-in on
+the data routes is the shape that works. A page that assumes a cookie will be silently empty for
+every visitor who has not signed in.

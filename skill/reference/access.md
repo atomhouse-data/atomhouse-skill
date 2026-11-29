@@ -1,0 +1,390 @@
+# atomhouse — identity, access and errors
+
+## The app's own identity
+
+**`machine_credential` gives the app an identity of its own** — for calls the app makes as
+itself: from a server you host, or a job that talks to REST or MCP. The name is the point: it is
+for a machine, and it is not how a person's request is evaluated.
+
+It is **not** how a signed-in user's requests are evaluated. Those run as that user's cookie, and
+that is what makes an `{user_id}` row filter mean anything. A static page cannot keep this secret,
+and a function cannot read it, so **if there is no server-side consumer, do not mint one.**
+
+Inside `create_app`'s arguments:
+
+```json
+"machine_credential": { "name": "runtime", "role": "member" }
+```
+
+`role` is `member` — the only role a credential may hold; `ttl_secs` is optional. The response carries
+`machine_credential.secret`, an `atomhouse_app_…` value **shown once and never again**. It is scoped to this one app: another app's
+data is refused rather than redirected, and it can never create apps.
+
+**Roles do not narrow it.** Measured on this build: a table whose role filtered one person's rows
+returned that person's row and **both rows to the app credential**. The credential *is* the app, so
+it is exempt by design — and that is why an app-credential read never proves a filter works.
+
+**What it can do, measured:** it reads and writes rows (`insert_rows`, `update_rows` both
+succeed). It cannot change the schema — `create_table` answers `role member cannot perform ddl`.
+So a credential is bounded by *not owning the shape of the data*, not by being read-only.
+
+That combination — writes, and no row filter it can fail — is why it belongs on a server and
+nowhere a page or a browser can reach.
+
+## Permissions
+
+Accounts are global. Your role comes from `bootstrap`, not from this document.
+
+| Workspace role | Use apps | Write rows | Change an app's schema | Grant access | Audit |
+|---|---|---|---|---|---|
+| member | only with an app role | **yes** | no | no | no |
+| admin | only with an app role | yes | **yes** | yes | yes |
+| owner | only with an app role | yes | **yes** | yes | yes |
+| disabled | no | no | no | no | no |
+
+Four roles, and that is the whole list. An unknown name is treated as `member`.
+
+**Nobody reaches an app without an app role — administrators included.** Creating an app puts you
+in its `admin` role, which is how the creator can open it. If an app is misconfigured, the way back
+is to change somebody's *workspace* role, not to rely on an override that no longer exists.
+
+`disabled` is a switch, not a deletion: the person stays in the workspace, keeps their history, and
+every call answers `403`. They cannot ask for access again until an admin re-enables them.
+
+### Roles inside one app
+
+Being in a role is the **only** way into an app. There is no separate grant: two answers to "may
+this person use this app" meant one could say yes and the other no. Every app starts with two
+roles:
+
+- **`admin`** — reads and writes every table. It cannot be deleted or narrowed: it is the one role
+  that must keep working, or an app's shape becomes unchangeable. Every table you create is added
+  to it, so it stays complete. You can add and remove people freely.
+- **`member`** — starts able to read and write everything, and is meant to be **narrowed**. Each
+  table you create is added to it automatically, so the default keeps working as the app grows.
+
+**No role grants a table it does not list** — not even `admin`. One rule, and "not listed" always
+means "not allowed", which is easier to reason about than an implicit "everything" that a role's
+list silently overrides.
+
+An app role governs **tables and data only**. To express something finer, create a role:
+
+```
+set_app_role     { app, name: "borrower", tables: [
+                     { table: "books", can_read: true,  can_write: false },
+                     { table: "loans", can_read: true,  can_write: true,
+                       write_filter: "borrower_id = {user_id}" } ] }
+assign_app_role  { app, email, role: "borrower" }
+list_app_roles   { app }
+```
+
+- **A table not listed is a table the role cannot touch.** A custom role therefore does not
+  silently gain tables created later — unlike `member`, whose list is maintained for you.
+- **Read and write filters are separate** (`read_filter`, `write_filter`), and `{user_id}`,
+  `{email}`, `{role}`, `{workspace}` are substituted per caller. A write filter applies to newly
+  created rows too, not only edits.
+
+  | Placeholder | Resolves to |
+  |---|---|
+  | `{user_id}` | the caller's account id — **prefer this** |
+  | `{email}` | the caller's address |
+  | `{role}` | the caller's role **identifier** in this app (the slug, not the human-readable label) |
+  | `{workspace}` | the workspace slug |
+
+  `{role}` is the identifier, never the label: a filter compares stored data, and a translated
+  label would change with the reader's language — two readers of the same row would disagree about
+  what it says. Use it to make a row visible to one role only: `audience = {role}`.
+- **Use `{user_id}`, not `{email}`.** The id is the account's permanent identity; an address can
+  be changed or reassigned, and a stored email in an owning column would then point at a different
+  person. Filter on an id column — `owner_id`, `borrower_id` — and store the caller's id there.
+  `{email}` still works, and is easier to read in a table you are inspecting by hand.
+- **Write needs read.** A role that may change a table must be able to see it.
+- **One role serves everybody with their own rows.** The placeholders are per caller, so a single
+  role using `owner_id = {user_id}` gives each holder their own slice. Do not create a role per
+  person — that is what the filter is for.
+- **Assigning a role admits to the app, not to the workspace.** The account must already be a
+  member; `assign_app_role` refuses one that is not.
+
+### Who may grant access
+
+Creating a role and assigning people to it needs **manage access** — workspace `owner` or `admin`.
+A plain `member` gets `403 role member cannot perform manage_access`.
+
+That is the wall a page runs into: a page served to an ordinary member cannot create roles or
+assign them, no matter which endpoints it calls. Two ways through, and the first is the one to
+build:
+
+### Deciding what to draw: `GET …/apps/{app}/access`
+
+The failure this prevents is a white screen. A page that loads data first and handles `403` after
+has nothing to draw when the answer is "you are signed in and you are not allowed here" — and that
+is the common case, not the rare one: every new member of a workspace has no app role until an
+administrator assigns one.
+
+Call this first, before loading anything else:
+
+```
+GET /api/v1/workspaces/{ws}/apps/{app}/access      (session cookie or bearer)
+```
+
+```json
+{ "workspace_role": "member",
+  "app": "shop",
+  "capability": null,                       ← null means: no access to this app
+  "error": "this account has no role in this app; an admin assigns one",
+  "role": null,
+  "tables": [] }
+```
+
+It answers **200 even when the caller has no access** — the refusal is the body, not the status.
+Three states, three screens:
+
+| `capability` | What it means | What to draw |
+|---|---|---|
+| `null` | signed in, no role in this app | ask-for-access, with the `error` text shown |
+| `"read"` | may read | the app, without write controls |
+| `"write"` / `"ddl"` | may write / manage | the full app |
+
+The same call distinguishes the anonymous case: with no session at all it answers
+`401 unauthenticated`, which is the sign-in prompt. So one request covers all four outcomes —
+anonymous, no access, read-only, full — and the page never has to guess from a failed query.
+
+`tables` carries the per-table limits (read/write, row filter, column allowlist), which is what a
+page needs to hide a column it would otherwise render empty.
+
+1. **The visitor asks, an administrator approves.** The page posts to `…/access-requests`; an
+   administrator reviews it with `review_access_request` (MCP) or the console. The page can offer
+   this button to anybody, because asking needs no privilege.
+2. **The page is used by an administrator.** Then `POST …/roles` and
+   `POST …/roles/{id}/members` work from the page — same origin, same cookie.
+
+Do not build a "manage users" screen for members and assume the calls will work; they answer `403`
+and the failure is in the middle of onboarding, which is the worst place for it.
+
+### Finding somebody's user id
+
+A filter or a role assignment takes a `user_id`, and there is no way to look one up by guessing. The
+two calls that return ids:
+
+| Call | Returns |
+|---|---|
+| `GET /auth/me` | your own account — the only id you get for free |
+| `GET /workspaces/{ws}/members` | every member: `user_id`, `email`, `display_name`, `role` |
+| `GET …/apps/{app}/roles/{role_id}/members` | the holders of one role, with `user_id` and `email` |
+
+**You cannot read the users table**, and you do not need to: `/workspaces/{ws}/members` is the
+directory. Use the `email` to recognise a person and the `user_id` to write.
+
+### Adding somebody to the workspace
+
+Three ways to name one person, and one way to name nobody in particular.
+
+| You have | Send |
+|---|---|
+| an email address | `{"email": "…", "role": "member"}` |
+| a `user_id` from the directory | `{"user_id": "…", "role": "member"}` |
+| a phone number | `{"phone": "…", "role": "member"}` |
+| nothing — you want to hand out a link | `{"role": "member"}` |
+
+All four are `POST /workspaces/{ws}/invitations`. `email` is the only handle that may refer to
+somebody who has not signed up yet: the invitation waits, and they redeem it after registering. A
+`user_id` or `phone` that matches no account is a `404`, not a pending invitation — an address has
+a sign-up path behind it and a stray id does not.
+
+The response carries `token`. For an email that already has an account there is no token and the
+person is already a member; `email` in the response tells you which happened (`null` means a code).
+
+**A request with none of the three is a code.** Eight characters, upper case, without the five
+characters that get confused for one another — `0`/`O`, `1`, `I`, `L` — read aloud and retyped
+without a lookup table. It is **single use**: the first
+caller to redeem it joins, everybody after that gets `409`. That is what makes an eight-character
+secret safe; it is not a password.
+
+```bash
+# make one
+POST /workspaces/quiet-bridge/invitations   {"role": "member"}
+# -> {"token": "A3KF9M2P", "email": null, "expires_at": "...", ...}
+
+# redeem it — no workspace in the path, the code knows which one
+POST /invitations/accept                    {"token": "a3kf9m2p"}
+# -> {"ok": true, "workspace_id": "...", "role": "member"}
+```
+
+The token is accepted in either case. `POST /workspaces/{ws}/invitations/accept` does the same
+thing when you already have the slug.
+
+**Nothing sends email here.** `token` in that response is the only copy: if an agent creates a
+code and does not return it to the person, the code is lost. Put it in your reply.
+
+#### Granting an app role at the same time
+
+`app: {"app": "notes", "role": "reader"}` on the invitation applies that app role when it is
+redeemed, in the same transaction as the membership. Use it when the point of inviting somebody is
+that they should read one app — otherwise they arrive as a workspace member with no data access
+and an admin has to remember the second step.
+
+The role name must already exist — see `GET /workspaces/{ws}/apps/{app}/roles`. A name that does
+not is a validation error at creation, not a silent no-op at redemption.
+
+#### An app can refuse to be asked
+
+An app with `requests_open: false` (the console's own switch, `PATCH /workspaces/{ws}/apps/{app}`
+with `{"requests_open": false}`) does not appear in the request list and refuses
+`POST …/apps/{app}/requests` with `403`. It is still reachable: an admin grants it directly, by the
+calls in this document or by an invitation carrying an app role. So "closed" means "no new people
+by asking", not "nobody new".
+
+### Moving a column from email to id
+
+An app built before this rule stores addresses where it should store ids. There is no automatic
+migration — the server does not know which column means "owner" — so pick one of two approaches:
+
+**Add a column and write both.** Least disruptive, and works while people are using the app:
+
+1. `ALTER TABLE … ADD COLUMN owner_id VARCHAR` (or create the table with both columns).
+2. Write `owner_id` on every new row, from the caller's `{user_id}`.
+3. Change the role's filter to `owner_id = {user_id}`. Rows written before step 2 have a null
+   `owner_id` and become invisible to their owner — check the count first.
+4. Backfill from `/workspaces/{ws}/members`, matching `email` to `user_id`:
+
+```sql
+UPDATE loans SET owner_id = '<the id for old@example.com>' WHERE member_email = 'old@example.com'
+```
+
+One statement per person, or a `CASE` over the directory. Do this only for the rows you must keep.
+
+**Start over.** If the rows are seed data or an import, `DROP` and re-create with the id column and
+re-import through the API — a row inserted by the API is stamped with the caller's id for you.
+
+### Taking access away
+
+There is no revoke call **for app access**: access *is* the role assignment, so removing somebody
+from their role is the same act as closing the app to them.
+
+That is not the same operation as ending a session token. That one does have a call —
+`POST /auth/logout` — and it is documented under *Ending a token* in `SKILL.md`. Confusing the two
+is how a token you meant to retire stays live: a role change does nothing to a bearer token already
+on disk.
+
+```
+DELETE /api/v1/workspaces/{ws}/apps/{app}/role-members/{user_id}
+```
+
+That removes them from the app. It does **not** remove them from the workspace, and does not
+touch any other app — which is the distinction that matters when the reason for removing them is
+"this person should not be here". Ending workspace membership is a separate act with its own
+consequences for anything else they own.
+
+`list_app_roles` shows who holds what, which is how you find the account first.
+
+## Cleaning up
+
+Some things can only be removed over REST — there is no MCP tool for them, and guessing at tool
+names wastes calls. All of these need the same `Authorization` header.
+
+| To remove | Call |
+|---|---|
+| A table | `drop_table` (MCP) |
+| Rows | `delete_rows` (MCP, by primary key) |
+| An object | `delete_object` (MCP) |
+| A trigger | `delete_trigger` (MCP) |
+| **An app** | `DELETE …/apps/{app}` with a confirmation token |
+| **A model** | `DELETE …/apps/{app}/models/{name}` |
+| **A site** | `unpublish_site` (MCP) keeps the files; `DELETE …/apps/{app}/sites/{site}` removes it |
+| **A role** | `DELETE …/apps/{app}/roles/{id}` — **read the note below first** |
+| **Your own session** | `POST …/auth/logout` — ends it server-side; see below |
+
+**A session token ends with `POST …/auth/logout`**, and that call works for a bearer token as well
+as a cookie. It deletes the session row, so the token stops answering immediately — a revoked token
+returns `401` on the next call, not at its expiry.
+
+Two things it is not. It ends *this* session and no other: signing out one machine does not sign out
+the account elsewhere. And it does not touch the file the token came from — that is still a live
+value in a plain text file until somebody deletes it. When a token is the wrong one, do both:
+
+```bash
+curl -s -X POST https://your-instance/api/v1/auth/logout -H "Authorization: Bearer $OLD"
+rm -f ~/.atomhouse/credentials/atomhouse.token
+```
+
+There is no refresh token, so nothing re-issues a credential after this; the device flow is how a new
+one is obtained. Losing a token — as opposed to ending one — is not something this platform can help
+with: until the account's password changes, a copy that left the machine remains valid.
+
+**Deleting a role takes its holders with it**, so it is not a way to tidy up without consequences.
+Anyone who was in that role is moved to the app's `member` role and keeps their access — but `member`
+may see more than the role you deleted did. Check what `member` grants before removing a narrow role,
+and move the holders to the role you actually want them in:
+
+```
+assign_app_role { app, email, role: "the-role-they-should-have" }
+```
+
+Assign first, delete second. A role with holders is never deleted silently into nothing: if the app
+has no `member` role to fall back to, the delete is refused rather than locking people out.
+
+Deleting an app is guarded, because it takes its schema and data with it. Ask for a challenge, then
+send it back:
+
+```bash
+# 1. what to confirm
+curl -s -X POST "https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}/delete-challenge" \
+  -H "Authorization: Bearer <token>"
+# -> { "confirmation": "delete-app:<ws>:<app>:<nonce>", ... }
+
+# 2. send it back verbatim
+curl -s -X DELETE "https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}" \
+  -H "Authorization: Bearer <token>" -H 'content-type: application/json' \
+  -d '{"confirmation": "delete-app:<ws>:<app>:<nonce>"}'
+```
+
+A confirmation that does not start with `delete-app:<ws>:<app>:` is refused with the expected
+prefix, so a wrong guess tells you the shape. **Confirm with the user before deleting an app** —
+unlike publishing, this does not reverse.
+
+## Errors
+
+A workspace has one database connection, so queries run in order. If a long query is ahead of yours, the request fails with `504 timeout` and the message says the workspace is busy — retry shortly rather than treating it as a broken query. Once a statement starts, it is interrupted at the configured timeout.
+
+| Code | HTTP | What to do |
+|---|---|---|
+| `unauthenticated` | 401 | sign in again |
+| `forbidden` | 403 | report the limit; do not retry |
+| `not_found` | 404 | list first |
+| `validation` | 422 | fix the request |
+| `conflict` | 409 | a name is taken, or a request is already pending — pick another, or wait for the answer |
+| `timeout` | 504 | the workspace was busy; retry shortly rather than reworking the query |
+| `limit_exceeded` | 413 | narrow the query |
+
+**A `403` about `x-csrf-token` has two causes, and the message now says which.** "no such header
+at all" means the request never carried it — a code path that forgot to set it. "its value is
+empty" means the header was there but the token variable was empty: `undefined` from a response
+field that is not named what you thought (`csrf_token`, not `csrf`), or a `sessionStorage` read
+that ran before the write. Print the value before the request rather than adding the header
+twice.
+
+## Verifying the work
+
+"Finished" is a claim to check, not a feeling. Five calls, all cheap, and each catches the class of
+mistake that produces something that looks complete and is not:
+
+| Check | Catches |
+|---|---|
+| `describe_table` on each table you created | a column that was silently not created |
+| `read_rows` after your last write | a write that returned 200 and stored a different value |
+| `site_status` → open the URL | a page that shipped a 404 or an error page |
+| `list_app_roles` | a role you meant to save and did not, or a table you forgot to add |
+| `GET …/auth/me` with the app credential | a credential scoped to the wrong app: `actor_kind` is `app` and the email names the app |
+
+Then open the published URL in a browser with **no session** — that is what a visitor sees. An app
+whose page renders and whose data does not load is the most common way this looks done and is not.
+
+**What none of these can check is a row filter from the user's side.** A filter containing
+`{user_id}` is only meaningful for the person it resolves to, and the two credentials you hold are
+yours and the app's — an app credential carries no user, so `{user_id}` matches nothing and it reads
+the whole table. An app credential is also exempt from roles entirely, so it sees every row no
+matter what the role says.
+
+To see what a restricted user sees, that user has to sign in: read the role back with
+`list_app_roles` and confirm it says what you meant, then ask the person to glance at the app. Do
+not conclude from an app-credential read that a filter works.

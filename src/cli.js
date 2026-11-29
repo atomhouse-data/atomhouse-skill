@@ -1,14 +1,14 @@
-import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { unzipSync } from 'fflate'
-
-const DEFAULT_BASE = 'https://atomhouse.cn'
 
 const help = `atomhouse-skill — install the AtomHouse China skill
 
 Usage:
   npx atomhouse-skill add [options]
+  npx atomhouse-skill doctor [options]
 
 Options:
   --project       Install into ./.claude/skills instead of ~/.claude/skills
@@ -18,9 +18,13 @@ Options:
   --yes           Accepted for non-interactive scripts
   -h, --help      Show this help
 
-This package installs the China hosted skill from
-https://atomhouse.cn/api/v1/skill.zip. Use atomhouse-cloud-skill for the
-international service. No token is stored by this command.`
+\`doctor\` checks the installed skill, the AtomHouse health endpoint, and whether
+$ATOMHOUSE_TOKEN can read /auth/me. It never prints the token.
+
+This package bundles the China hosted skill, so \`add\` works offline. Use
+atomhouse-cloud-skill for the international service. The optional --base-url
+downloads a fresh skill from a self-hosted instance instead. No token is stored
+by this command.`
 
 export function skillsDir({ project = false, dir } = {}) {
   if (dir) return path.resolve(dir)
@@ -36,7 +40,7 @@ export function parseArgs(argv) {
     args.command = 'help'
     return args
   }
-  if (args.command !== 'add' && args.command !== 'list') {
+  if (args.command !== 'add' && args.command !== 'list' && args.command !== 'doctor') {
     throw new Error(`unknown command "${args.command}"; try \`npx atomhouse-skill --help\``)
   }
   for (let i = 1; i < argv.length; i++) {
@@ -101,6 +105,17 @@ export function extractSkill(files) {
 }
 
 async function install({ baseUrl, targetRoot, force }) {
+  const bundled = fileURLToPath(new URL('../skill', import.meta.url))
+  if (!baseUrl) {
+    const target = path.join(targetRoot, 'atomhouse')
+    if ((await stat(target).catch(() => null)) && !force) {
+      throw new Error(`${target} already exists; pass --force to replace it`)
+    }
+    await rm(target, { recursive: true, force: true })
+    await mkdir(targetRoot, { recursive: true })
+    await cp(bundled, target, { recursive: true })
+    return target
+  }
   const response = await fetch(`${baseUrl}/api/v1/skill.zip`, {
     headers: { accept: 'application/zip' },
     signal: AbortSignal.timeout(60_000),
@@ -127,8 +142,48 @@ async function install({ baseUrl, targetRoot, force }) {
   return target
 }
 
+async function doctor(args) {
+  const root = skillsDir(args)
+  const target = path.join(root, 'atomhouse')
+  const skillFile = path.join(target, 'SKILL.md')
+  const baseUrl = args.baseUrl ? validateBaseUrl(args.baseUrl) : 'https://atomhouse.cn'
+  let failed = false
+  const check = (ok, message) => {
+    console.log(`${ok ? '✓' : '✗'} ${message}`)
+    if (!ok) failed = true
+  }
+  try {
+    const body = await readFile(skillFile, 'utf8')
+    const name = body.match(/^name:\s*(\S+)/m)?.[1]
+    check(name === 'atomhouse', `skill installed at ${skillFile}`)
+  } catch {
+    check(false, `no skill at ${skillFile}; run: npx atomhouse-skill add`)
+  }
+  try {
+    const health = await fetch(`${baseUrl}/healthz`, { signal: AbortSignal.timeout(15_000) })
+    check(health.ok, `${baseUrl}/healthz`)
+  } catch (error) {
+    check(false, `${baseUrl}/healthz: ${error.message}`)
+  }
+  const token = process.env.ATOMHOUSE_TOKEN
+  if (!token) {
+    console.log('• ATOMHOUSE_TOKEN is not set; run the device flow from SKILL.md before API calls')
+  } else {
+    try {
+      const me = await fetch(`${baseUrl}/api/v1/auth/me`, {
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15_000),
+      })
+      check(me.ok, me.ok ? 'token accepted; account identity confirmed' : 'token rejected; obtain a new one')
+    } catch (error) {
+      check(false, `auth check failed: ${error.message}`)
+    }
+  }
+  if (failed) process.exitCode = 1
+}
+
 function chooseBaseUrl(args) {
-  return args.baseUrl ? validateBaseUrl(args.baseUrl) : DEFAULT_BASE
+  return args.baseUrl ? validateBaseUrl(args.baseUrl) : ''
 }
 
 async function list(args) {
@@ -149,9 +204,18 @@ export async function main(argv) {
     await list(args)
     return
   }
+  if (args.command === 'doctor') {
+    await doctor(args)
+    return
+  }
   const baseUrl = chooseBaseUrl(args)
   const targetRoot = skillsDir(args)
   const target = await install({ baseUrl, targetRoot, force: args.force })
+  const skillFile = path.join(target, 'SKILL.md')
+  if (!(await stat(skillFile).catch(() => null))) {
+    throw new Error(`installation did not produce ${skillFile}`)
+  }
   console.log(`Installed ${path.basename(target)} into ${target}`)
-  console.log('Restart your agent or reload skills; the skill explains how to authenticate.')
+  console.log('Restart your agent or reload skills.')
+  console.log('Check the installation with: npx atomhouse-skill doctor')
 }
