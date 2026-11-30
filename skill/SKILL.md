@@ -563,14 +563,33 @@ retry. All MCP, like everything else here.
 The asker does **not** have to be a member of the workspace. That is the case a published page
 creates: a visitor signs in, is not in this workspace, and cannot read a row. The tool records the
 request with `join_workspace: true`. Approving it does two things in one transaction — adds them
-to the workspace as a **member**, and puts them in the app's `member` role. If the app has
-`auto_join`, the request tool approves immediately with the configured role instead of queueing it:
+to the workspace as a **member**, and gives them an **app role**. The app role is the one named in
+the decision's `role`, or the capability default when it is omitted: `reader` for `read`,
+`member` for `write`. If the app has `auto_join`, the request tool approves immediately with the
+configured role instead of queueing it:
 `{ "status": "approved", "auto_joined": true, "role": "member" }`. Otherwise it stays pending
 until an admin decides.
 
+An approval can pass an existing app role in `role`. Without it, `read` gets `reader` and `write`
+gets `member`. A deleted `reader` is not resurrected; the approval fails and asks for a role.
+The workspace membership added by an approval is always `member`, never `owner` or `admin`. The
+app permission page reviews only its own app; the workspace access page reviews every app.
+
 Asking twice is not an error: while one is pending the call returns the existing request with
-`duplicate: true`, so a page may call it from a button without tracking state. A request can ask
-for `read` or `write`; `ddl` is refused, because schema changes belong to an app `admin` role.
+`duplicate: true`, so a page may call it from a button without tracking state. Re-sending with a
+different `reason` or `role` updates the pending request. A request can ask for `read` or `write`;
+`ddl` is refused, because schema changes belong to an app `admin` role.
+
+A request may also name the app role it wants:
+
+```json
+POST /api/v1/workspaces/{ws}/apps/{app}/requests
+{"capability": "read", "reason": "parent of a pupil", "role": "parent"}
+```
+
+`role` is optional and must already exist. It is stored with the request and becomes the
+reviewer's default selection; without it the reviewer chooses, and the capability default is
+`reader`/`member`. Do not rely on the reviewer guessing a role from the reason text.
 
 ### Automatic access
 
@@ -632,7 +651,7 @@ to a server — never to a browser. If the app has a server-side consumer, see
 ### Live updates
 
 A page that must react without polling — chat, a game, a live dashboard — can open a
-WebSocket at `https://atomhouse.cn/api/v1/workspaces/{ws}/realtime`. The page subscribes to a table
+WebSocket at `https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}/realtime`. Use the app-scoped path from a published site; the workspace-level path is for the console. The page subscribes to a table
 and may pass a structured `filter` (for example `{"room_id": 7}`). It receives a
 `snapshot` followed by `change` messages containing `event_id`, `before`, and `after`.
 

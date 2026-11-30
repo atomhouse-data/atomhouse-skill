@@ -23,6 +23,7 @@ site_status       { "workspace": "acme", "app": "shop" }
   | Font | `'self'` and `data:` | Google Fonts, any hosted webfont |
   | Image | `'self'`, `data:`, `blob:` | an `<img src="https://…">` from anywhere else |
   | `fetch` / XHR / WebSocket | this API only | any third-party endpoint |
+  | same-origin WebSocket | `/api/v1/workspaces/{ws}/apps/{app}/realtime` | the workspace-level `/realtime` path from a site session |
 
   **Bundle what you need.** Your own `<script>` tags in the page are fine — inline or a file you
   uploaded. External `src` is not: upload the library beside your page (`upload_site_file`) and

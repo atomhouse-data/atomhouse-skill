@@ -105,6 +105,39 @@ list_app_roles   { app }
 - **Assigning a role admits to the app, not to the workspace.** The account must already be a
   member; `assign_app_role` refuses one that is not.
 
+### Asking for a role
+
+An access request may name an app role the asker wants:
+
+```json
+POST /api/v1/workspaces/{ws}/apps/{app}/requests
+{"capability": "read", "reason": "parent of a pupil", "role": "parent"}
+```
+
+The role must already exist; otherwise the request is refused. The name is stored on the request
+and the approval screen preselects it. Leaving it out leaves the choice to the reviewer, whose
+defaults are `reader` for `read` and `member` for `write`. Repeating a pending request updates its
+reason and requested role.
+
+### Approving an access request
+
+An approval can name an existing app role:
+
+```json
+PATCH /api/v1/workspaces/{ws}/apps/{app}/requests/{id}
+{"status": "approved", "note": "optional", "role": "reader"}
+```
+
+- `role` is optional; it must already exist in this app.
+- Omitted: a `read` request gets `reader`, a `write` request gets `member`.
+- The default `read` path creates `reader` only when it was not deliberately deleted. If an
+  operator deleted `reader`, a default `read` approval fails; pass another existing role or
+  recreate it.
+- Approval never creates an app role when `role` is explicit.
+- The workspace membership added by `join_workspace` is always `member`; an approval cannot grant
+  workspace `owner` or `admin`.
+- The app permission page reviews its own app only. The workspace access page reviews every app.
+
 ### Who may grant access
 
 Creating a role and assigning people to it needs **manage access** — workspace `owner` or `admin`.
