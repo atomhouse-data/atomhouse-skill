@@ -1,6 +1,6 @@
 {
   "name": "atomhouse-skill",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Install the bundled AtomHouse China skill and verify it for Claude Code",
   "type": "module",
   "bin": {

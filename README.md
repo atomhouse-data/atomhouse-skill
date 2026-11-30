@@ -1,33 +1,67 @@
 # atomhouse-skill
 
-Install the **AtomHouse China** skill for Claude Code and other agent runtimes:
+**The AtomHouse China skill for Claude Code and other agent runtimes.**
+
+It teaches an agent how to use an AtomHouse China account as the backend for an
+application: create apps and tables, query with DuckDB SQL, add JavaScript
+functions and triggers, store files, publish sites, and manage app access.
+
+This is a **skill package**, not the AtomHouse server. You still need an
+AtomHouse China account and a token for that account.
+
+## What the agent can do after installing it
+
+- Create an app and its schema, tables, indexes, and seed rows.
+- Read and write data through the AtomHouse HTTP API and MCP tools.
+- Run SQL, including row/column-policy-aware queries.
+- Add JavaScript functions, scheduled tasks, and table-change triggers.
+- Store objects and publish a static site.
+- Manage workspace members, app roles, and per-table access rules.
+- Connect an app to an OpenAI-compatible or Anthropic model through the
+  workspace's model connection.
+
+Typical prompts:
+
+```text
+Build a customer feedback app. Signed-in users can submit feedback;
+only I can approve it before it appears publicly.
+```
+
+```text
+Add a table for invoices, import last month's CSV, and publish a page
+where a customer can look up their own invoices.
+```
+
+The skill explains the API endpoints, permissions, MCP workflow, and the
+`bootstrap` call that discovers the account's workspaces and apps. It contains
+no inventory of your data — the agent asks AtomHouse for that at runtime.
+
+## Which package should I use?
+
+| Service | npm package | Skill name | Endpoint |
+|---|---|---|---|
+| AtomHouse China | `atomhouse-skill` | `atomhouse` | `https://atomhouse.cn` |
+| AtomHouse Cloud (global) | `atomhouse-cloud-skill` | `atomhouse-cloud` | `https://atomhouse.cloud` |
+
+The two packages install different skill names and token paths, so both can be
+installed on the same machine.
+
+## Install
 
 ```bash
 npx atomhouse-skill add
 ```
 
-The skill is bundled in this npm package:
+The skill is bundled in this package:
 
 ```text
 atomhouse/SKILL.md
-atomhouse/reference/*
 atomhouse/INSTALL.md
+atomhouse/reference/*
 → ~/.claude/skills/atomhouse/
 ```
 
-No network request is made and no token is stored. For the international hosted
-service, use the dedicated package:
-
-```bash
-npx atomhouse-cloud-skill add
-```
-
-For a self-hosted instance, ask this package to download the deployment-specific
-skill instead:
-
-```bash
-npx atomhouse-skill add --base-url https://atomhouse.example.com
-```
+No network request is made and no token is stored by the installer.
 
 Project-local installation:
 
@@ -35,8 +69,31 @@ Project-local installation:
 npx atomhouse-skill add --project
 ```
 
-Check the installation and endpoint:
+For a self-hosted instance, download that instance's generated skill instead:
+
+```bash
+npx atomhouse-skill add --base-url https://atomhouse.example.com
+```
+
+## Verify
 
 ```bash
 npx atomhouse-skill doctor
 ```
+
+This checks that the skill files are installed, that `https://atomhouse.cn`
+answers, and — if `ATOMHOUSE_TOKEN` is set — that the token is accepted. It
+never prints the token.
+
+## Authentication
+
+The skill explains the device-flow login. The token is a bearer credential;
+prefer the OS keychain, the agent runtime's secret store, or a password manager
+over a file in the home directory. The token is never part of this npm package.
+
+## What it is not
+
+- It is not the AtomHouse server or a database.
+- It does not create an account.
+- It does not contain a token or any customer data.
+- It does not replace the AtomHouse API's authorization rules.
