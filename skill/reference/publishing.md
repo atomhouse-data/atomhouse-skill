@@ -57,37 +57,52 @@ link shows a signed-in visitor nothing they could not already see.
 
 ## Writing from a published page
 
-A published site reads with the visitor's cookie, but every **write** also needs a CSRF header,
-and that is the part that fails quietly: the request is refused, the page shows nothing wrong.
-
-The token comes from the sign-in response body, not from the cookie:
+A published site reads with the visitor's cookie, but every **write** also needs a CSRF header.
+The CSRF cookie is readable by the site's own JavaScript; send it as `x-csrf-token`:
 
 ```js
-const res = await fetch('/api/v1/auth/login', {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ email, password }),
-})
-const { csrf_token } = await res.json()   // ← the token
-sessionStorage.setItem('csrf', csrf_token)
-```
+const csrf =
+  document.cookie
+    .split('; ')
+    .find((part) => part.split('=')[0].includes('atomhouse_csrf'))
+    ?.split('=').slice(1).join('=') || ''
 
-```js
-// On every non-GET request.
-const headers = { 'content-type': 'application/json' }
-const csrf = sessionStorage.getItem('csrf')
-if (csrf) headers['x-csrf-token'] = csrf
 await fetch('/api/v1/workspaces/<ws>/apps/<app>/tables/<t>/rows', {
-  method: 'POST', headers, body: JSON.stringify({ values }),
+  method: 'POST',
+  credentials: 'include',
+  headers: { 'content-type': 'application/json', 'x-csrf-token': decodeURIComponent(csrf) },
+  body: JSON.stringify({ values }),
 })
 ```
 
-`cookies.csrf` in that same response is the **name** of the cookie (`atomhouse_csrf`, or
-`atomhouse_csrf__<app>` when the sign-in was app-scoped) — it is not the token. Sending it as the
-header is the mistake that produces `403` on every write while reads keep working.
+### Sign-in
 
-If the page is served from somewhere `document.cookie` is not readable — an `iframe`, or a host
-that is not the API's own — the cookie is not available to fall back on. The stored value is.
+On hosted AtomHouse Cloud, opening a non-public site normally signs the visitor in through the
+platform gate. Do not add a password form to the page and do not call `/auth/login` from it.
+
+A site approved for **public anonymous access** is the exception. If the app needs an identity
+for reads or writes, use AtomHouse SSO instead of collecting a password:
+
+```js
+// Top-level navigation, not fetch.
+location.href = 'https://atomhouse.cn/api/v1/site-auth?return=' + encodeURIComponent(location.href)
+```
+
+After the redirect, `GET /auth/me` answers for the site's app-scoped session. It can reach only
+this site's app, never other workspaces, account settings or administrative APIs.
+
+### Logout
+
+Logout is implemented by each site. The platform does not draw the page's logout button:
+
+```js
+await fetch('/api/v1/auth/logout', {
+  method: 'POST',
+  credentials: 'include',
+  headers: { 'x-csrf-token': decodeURIComponent(csrf) },
+})
+location.reload()
+```
 
 ## What an anonymous visitor gets
 

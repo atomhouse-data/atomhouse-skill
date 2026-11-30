@@ -373,6 +373,41 @@ Three kinds of work, and they take different paths:
 
    Anything you write after the link is described in a sentence — so write nothing after it.
 
+### Sign-in and logout on a published site
+
+On hosted AtomHouse Cloud, **opening a published site normally signs the visitor in through the
+platform gate**. Do not build a password login or registration form in the page, and do not call
+`/auth/login` or `/auth/register` from it. Read the current member with `GET /auth/me`.
+
+A site approved for **public anonymous access** is the exception: if its app needs an identity
+for data or writes, use AtomHouse SSO. Redirect the whole page:
+
+```js
+location.href = 'https://atomhouse.cn/api/v1/site-auth?return=' + encodeURIComponent(location.href)
+```
+
+Do not put an AtomHouse password form in the page. After the redirect returns, `/auth/me` answers
+for the site's app-scoped session.
+
+**Logout is the site's own job.** The platform does not render a logout button for the page. Call
+`POST /auth/logout` with the CSRF header and then `location.reload()`; never leave the app on
+screen after logout.
+
+A site access session can read and write this app's tables, query, objects and invoke its
+functions. It cannot change schema or manage the app, its roles, members, credentials or sites.
+
+If the page is for workspace owners/admins, a site access session may review requests from the
+app itself:
+
+```text
+GET   /api/v1/workspaces/{ws}/apps/{app}/requests?status=pending
+PATCH /api/v1/workspaces/{ws}/apps/{app}/requests/{id}
+      {"status": "approved" | "rejected", "note": "optional"}
+```
+
+Only an owner/admin's **access** session may list everyone's requests or decide one. A
+request-only session can see only its own request and cannot approve anything.
+
 **Analysing data that is already here.** Pure MCP, no app and no page:
 
 `bootstrap` → `describe_table` → `query` (or `read_rows`). That is the whole loop. `create_model` saves a query you run more than once.
