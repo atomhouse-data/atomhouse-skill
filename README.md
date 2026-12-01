@@ -52,6 +52,17 @@ installed on the same machine.
 npx atomhouse-skill add
 ```
 
+With no `--target` or `--dir`, an interactive terminal asks which agent you are installing for:
+
+```text
+1. Claude Code
+2. Another filesystem agent
+3. MCP-only (print config, install nothing)
+0. Cancel
+```
+
+Non-interactive installs and `--yes` default to Claude. Scripts should pass `--target`.
+
 The skill is bundled in this package:
 
 ```text

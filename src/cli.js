@@ -2,6 +2,7 @@ import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promi
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createInterface } from 'node:readline/promises'
 import { unzipSync } from 'fflate'
 import { resolveTarget, targetNames, writeGenericEntry } from './targets.js'
 import { credentialPath, readToken, removeToken, saveToken } from './credentials.js'
@@ -24,6 +25,8 @@ Options:
   --yes           Accepted for non-interactive scripts
   -h, --help      Show this help
 
+With no --target/--dir, an interactive terminal asks which agent you are installing for.
+Non-interactive installs and --yes default to --target claude; scripts should pass --target.
 Other filesystem agents: use --target generic --dir /path/to/skills.
 Token commands store credentials under ~/.config/atomhouse/credentials/, mode 600.
 
@@ -220,6 +223,56 @@ function chooseBaseUrl(args) {
   return args.baseUrl ? validateBaseUrl(args.baseUrl) : ''
 }
 
+const MCP_ONLY_CONFIG = `{
+  "mcpServers": {
+    "atomhouse": {
+      "url": "https://atomhouse.cn/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer \${ATOMHOUSE_TOKEN}"
+      }
+    }
+  }
+}`
+
+async function chooseTarget(args) {
+  if (args.target || args.dir) {
+    return resolveTarget({
+      target: args.target || (args.dir ? 'generic' : 'claude'),
+      project: args.project,
+      dir: args.dir,
+    })
+  }
+  // A CI job or an agent-launched subprocess has no terminal. Keep the historical default
+  // rather than hanging on a prompt; scripts should say --target explicitly.
+  if (args.yes || !process.stdin.isTTY) return resolveTarget({ target: 'claude' })
+
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    console.log('\nWhich agent are you installing AtomHouse for?')
+    console.log('  1. Claude Code')
+    console.log('  2. Another filesystem agent (choose a skills directory)')
+    console.log('  3. MCP-only (print the connection config, install no files)')
+    console.log('  0. Cancel')
+    const answer = (await rl.question('Choice [1]: ')).trim() || '1'
+    if (answer === '0') return null
+    if (answer === '3') {
+      console.log('\nAdd this to your agent\'s MCP configuration:\n')
+      console.log(MCP_ONLY_CONFIG)
+      console.log('\nCreate a token with the device flow in SKILL.md, then set ATOMHOUSE_TOKEN.')
+      return null
+    }
+    if (answer === '2') {
+      const dir = (await rl.question('Skills directory (the parent that will contain atomhouse/): ')).trim()
+      if (!dir) throw new Error('a skills directory is required')
+      return resolveTarget({ target: 'generic', dir })
+    }
+    if (answer !== '1') throw new Error(`unknown choice "${answer}"`)
+    return resolveTarget({ target: 'claude', project: args.project })
+  } finally {
+    rl.close()
+  }
+}
+
 function readStdin() {
   return new Promise((resolve, reject) => {
     let body = ''
@@ -269,7 +322,8 @@ export async function main(argv) {
     await doctor(args)
     return
   }
-  const resolved = resolveTarget({ target: args.target || 'claude', project: args.project, dir: args.dir })
+  const resolved = await chooseTarget(args)
+  if (!resolved) return
   const baseUrl = chooseBaseUrl(args)
   const targetRoot = resolved.root
   const target = await install({
