@@ -6,7 +6,7 @@ the machine. Everything else waits on nothing.
 
 **Find a token you already have, then check whose it is.** Look in `$ATOMHOUSE_TOKEN`, then
 the OS keychain / agent credential store, then the fallback
-`~/.atomhouse/credentials/`. A `200` from `GET /auth/me` proves a token is *live*, not that it
+`~/.config/atomhouse/credentials/`. A `200` from `GET /auth/me` proves a token is *live*, not that it
 is theirs — read `user.email` and say the address out loud before calling the install done. If it
 is not an account they recognise, stop: do not call `bootstrap`, do not read anything, run the
 device flow instead. A live probe for somebody else is worse than a `401`, because nothing
@@ -34,7 +34,7 @@ Header: Authorization: Bearer <token>
 ```
 
 Prefer the person's secret store. If there is none, and they agree, use
-`~/.atomhouse/credentials/atomhouse.token` with `chmod 600` — never in the conversation, a
+`~/.config/atomhouse/credentials/<account>.token` with `chmod 600` — never in the conversation, a
 page, the skill directory, or beside this file. Replacing a token does not end the old one; see
 *Ending a token* in `SKILL.md`.
 

@@ -18,7 +18,7 @@ curl -s https://atomhouse.cn/api/v1/auth/me -H "Authorization: Bearer $ATOMHOUSE
 # 401 -> no usable token; use the device flow below
 ```
 
-Store the token in a secret store when one is available: the OS keychain or credential manager, the agent runtime's vault, or the person's password manager. If there is no secret store, and the person agrees, fall back to `~/.atomhouse/credentials/atomhouse.token` with mode 600, or `$ATOMHOUSE_TOKEN` for this process only. **One token, not one per workspace**: a token is your account's session, and it reaches every workspace that account belongs to — which is why `workspace` is an argument on each call rather than part of the credential. The file name is your own choice; `<name>` keeps several *accounts* apart, not several workspaces.
+Store the token in a secret store when one is available: the OS keychain or credential manager, the agent runtime's vault, or the person's password manager. If there is no secret store, and the person agrees, fall back to `~/.config/atomhouse/credentials/<account>.token` with mode 600, or `$ATOMHOUSE_TOKEN` for this process only. **One token, not one per workspace**: a token is your account's session, and it reaches every workspace that account belongs to — which is why `workspace` is an argument on each call rather than part of the credential. The file name is your own choice; `<name>` keeps several *accounts* apart, not several workspaces.
 
 **Not beside this document**: a skill directory gets synced, backed up and shared, and this document may not have a local copy at all. Never paste a token into the conversation.
 
@@ -211,7 +211,7 @@ or the person's existing password manager. Give the entry a name that identifies
 deployment and the account, for example `atomhouse/<account>`.
 
 Only if there is no secret store, and the person agrees, use the conventional fallback
-`~/.atomhouse/credentials/atomhouse.token` with mode `600`. Do not write the token into the
+`~/.config/atomhouse/credentials/<account>.token` with mode `600`. Do not write the token into the
 skill directory, a repository, a project workspace, shell history, or a temporary file; those
 places are synced, scanned, or shared and are why a home-directory write is often reported as a
 risk. A custom secure location chosen with the person is better than the default path.

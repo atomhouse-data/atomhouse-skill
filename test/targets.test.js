@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { resolveTarget, withoutFrontmatter } from '../src/targets.js'
+import { credentialPath, readToken, removeToken, saveToken } from '../src/credentials.js'
+
+test('the default target is Claude and resolves to its skills directory', () => {
+  assert.equal(resolveTarget({}).target, 'claude')
+  assert.equal(resolveTarget({ project: true }).root, path.join(process.cwd(), '.claude', 'skills'))
+})
+
+test('generic requires an explicit directory', () => {
+  assert.throws(() => resolveTarget({ target: 'generic' }), /needs --dir/)
+  assert.equal(resolveTarget({ target: 'generic', dir: '/tmp/skills' }).root, '/tmp/skills')
+  assert.throws(() => resolveTarget({ target: 'unknown' }), /unknown target/)
+})
+
+test('frontmatter is removed for generic agents', () => {
+  assert.equal(withoutFrontmatter('---\nname: x\n---\n\n# Body\n'), '# Body\n')
+  assert.equal(withoutFrontmatter('# Body\n'), '# Body\n')
+})
+
+test('tokens are stored outside the skill directory with owner-only permissions', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'atomhouse-credentials-'))
+  const old = process.env.ATOMHOUSE_CONFIG_DIR
+  process.env.ATOMHOUSE_CONFIG_DIR = root
+  try {
+    const file = await saveToken(' secret-token \n', { account: 'me@example.com' })
+    assert.equal(file, credentialPath('me@example.com'))
+    assert.equal(await readToken({ account: 'me@example.com' }), 'secret-token')
+    assert.equal((await stat(file)).mode & 0o777, 0o600)
+    await removeToken({ account: 'me@example.com' })
+    assert.equal(await readToken({ account: 'me@example.com' }), '')
+  } finally {
+    if (old === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
+    else process.env.ATOMHOUSE_CONFIG_DIR = old
+    await rm(root, { recursive: true, force: true })
+  }
+})

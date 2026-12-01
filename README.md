@@ -91,6 +91,40 @@ The skill explains the device-flow login. The token is a bearer credential;
 prefer the OS keychain, the agent runtime's secret store, or a password manager
 over a file in the home directory. The token is never part of this npm package.
 
+## Other agent runtimes
+
+The installer no longer guesses which agent invoked it. Choose explicitly:
+
+```bash
+# Claude Code (default)
+npx atomhouse-skill add --target claude
+
+# Any filesystem agent that reads a skills directory
+npx atomhouse-skill add --target generic --dir /path/to/skills
+
+# Project-local Claude skill
+npx atomhouse-skill add --target claude --project
+```
+
+`--target generic` writes `AGENTS.md` alongside `SKILL.md`, plus the same `mcp/` client.
+A pure MCP agent does not need the files at all: point it at
+`https://atomhouse.cn/api/v1/mcp` with `Authorization: Bearer <token>`.
+
+## Token storage
+
+Tokens are not stored in the skill directory. Use a secret store when possible, or:
+
+```bash
+# Store a token in ~/.config/atomhouse/credentials/<account>.token, mode 600
+ATOMHOUSE_TOKEN=... npx atomhouse-skill token set --account me@example.com
+
+npx atomhouse-skill token path --account me@example.com
+npx atomhouse-skill token clear --account me@example.com
+```
+
+`ATOMHOUSE_TOKEN` still wins for one process. The token file is read by `doctor` and can be
+read by the JS client with `readToken()`.
+
 ## What it is not
 
 - It is not the AtomHouse server or a database.

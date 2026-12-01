@@ -1,0 +1,64 @@
+import path from 'node:path'
+import { homedir } from 'node:os'
+import { readFile, writeFile } from 'node:fs/promises'
+
+/**
+ * Where a skill goes, and which entry file an agent is expected to read.
+ *
+ * Only formats we can name without guessing are first-class. A new agent should use
+ * `--dir` and the generic adapter rather than having this file invent a directory.
+ */
+export const TARGETS = {
+  claude: {
+    label: 'Claude Code',
+    entry: 'SKILL.md',
+    root: ({ project }) => {
+      const base = project
+        ? path.join(process.cwd(), '.claude')
+        : process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude')
+      return path.join(base, 'skills')
+    },
+  },
+  generic: {
+    label: 'generic skill directory',
+    entry: 'AGENTS.md',
+    root: ({ dir }) => dir,
+  },
+}
+
+export function targetNames() {
+  return Object.keys(TARGETS)
+}
+
+export function resolveTarget({ target = 'claude', project = false, dir } = {}) {
+  const spec = TARGETS[target]
+  if (!spec) {
+    throw new Error(`unknown target "${target}"; choose ${targetNames().join(', ')} or pass --dir`)
+  }
+  if (target === 'generic' && !dir) {
+    throw new Error('--target generic needs --dir /path/to/skills')
+  }
+  if (target !== 'claude' && project) {
+    throw new Error('--project is only meaningful for --target claude; pass --dir instead')
+  }
+  const root = spec.root({ project, dir: dir ? path.resolve(dir) : undefined })
+  return { target, label: spec.label, entry: spec.entry, root: path.resolve(root) }
+}
+
+/** Strip the Claude frontmatter so a generic AGENTS.md starts with real instructions. */
+export function withoutFrontmatter(body) {
+  if (!body.startsWith('---\n')) return body
+  const end = body.indexOf('\n---\n', 4)
+  if (end === -1) return body
+  return body.slice(end + 5).replace(/^\n+/, '')
+}
+
+/** Add the one file a non-Claude filesystem agent is likely to look for. */
+export async function writeGenericEntry(targetPath) {
+  const skill = path.join(targetPath, 'SKILL.md')
+  const body = await readFile(skill, 'utf8')
+  const header = '# AtomHouse\n\n'
+  await writeFile(path.join(targetPath, 'AGENTS.md'), header + withoutFrontmatter(body), {
+    mode: 0o644,
+  })
+}

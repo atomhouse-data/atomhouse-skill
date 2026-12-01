@@ -3,20 +3,29 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unzipSync } from 'fflate'
+import { resolveTarget, targetNames, writeGenericEntry } from './targets.js'
+import { credentialPath, readToken, removeToken, saveToken } from './credentials.js'
 
 const help = `atomhouse-skill — install the AtomHouse China skill
 
 Usage:
   npx atomhouse-skill add [options]
   npx atomhouse-skill doctor [options]
+  npx atomhouse-skill token set [--account NAME]
+  npx atomhouse-skill token path [--account NAME]
+  npx atomhouse-skill token clear [--account NAME]
 
 Options:
-  --project       Install into ./.claude/skills instead of ~/.claude/skills
+  --target NAME   claude (default) or generic; generic needs --dir
+  --project       Install into ./.claude/skills (Claude target only)
   --dir PATH      Install into an explicit skills directory
   --base-url URL  Advanced: install from a self-hosted AtomHouse instance
   --force         Replace an existing skill directory
   --yes           Accepted for non-interactive scripts
   -h, --help      Show this help
+
+Other filesystem agents: use --target generic --dir /path/to/skills.
+Token commands store credentials under ~/.config/atomhouse/credentials/, mode 600.
 
 \`doctor\` checks the installed skill, the AtomHouse health endpoint, and whether
 $ATOMHOUSE_TOKEN can read /auth/me. It never prints the token.
@@ -40,8 +49,17 @@ export function parseArgs(argv) {
     args.command = 'help'
     return args
   }
-  if (args.command !== 'add' && args.command !== 'list' && args.command !== 'doctor') {
+  if (
+    args.command !== 'add' &&
+    args.command !== 'list' &&
+    args.command !== 'doctor' &&
+    args.command !== 'token'
+  ) {
     throw new Error(`unknown command "${args.command}"; try \`npx atomhouse-skill --help\``)
+  }
+  if (args.command === 'token') {
+    args.subcommand = argv[1] || 'path'
+    argv = [argv[0], ...argv.slice(2)]
   }
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i]
@@ -51,8 +69,12 @@ export function parseArgs(argv) {
     }
     if (arg === '--base-url') args.baseUrl = take()
     else if (arg.startsWith('--base-url=')) args.baseUrl = arg.slice('--base-url='.length)
+    else if (arg === '--target') args.target = take()
+    else if (arg.startsWith('--target=')) args.target = arg.slice('--target='.length)
     else if (arg === '--dir') args.dir = take()
     else if (arg.startsWith('--dir=')) args.dir = arg.slice('--dir='.length)
+    else if (arg === '--account') args.account = take()
+    else if (arg.startsWith('--account=')) args.account = arg.slice('--account='.length)
     else if (arg === '--project') args.project = true
     else if (arg === '--force') args.force = true
     else if (arg === '--yes' || arg === '-y') args.yes = true
@@ -111,7 +133,7 @@ async function installClient(target) {
   await cp(source, path.join(target, 'mcp'), { recursive: true })
 }
 
-async function install({ baseUrl, targetRoot, force }) {
+async function install({ baseUrl, targetRoot, force, targetKind }) {
   const bundled = fileURLToPath(new URL('../skill', import.meta.url))
   if (!baseUrl) {
     const target = path.join(targetRoot, 'atomhouse')
@@ -122,6 +144,7 @@ async function install({ baseUrl, targetRoot, force }) {
     await mkdir(targetRoot, { recursive: true })
     await cp(bundled, target, { recursive: true })
     await installClient(target)
+    if (targetKind === 'generic') await writeGenericEntry(target)
     return target
   }
   const response = await fetch(`${baseUrl}/api/v1/skill.zip`, {
@@ -148,11 +171,13 @@ async function install({ baseUrl, targetRoot, force }) {
     await writeFile(destination, body, { mode: 0o644 })
   }
   await installClient(target)
+  if (targetKind === 'generic') await writeGenericEntry(target)
   return target
 }
 
 async function doctor(args) {
-  const root = skillsDir(args)
+  const resolved = resolveTarget({ target: args.target || 'claude', project: args.project, dir: args.dir })
+  const root = resolved.root
   const target = path.join(root, 'atomhouse')
   const skillFile = path.join(target, 'SKILL.md')
   const baseUrl = args.baseUrl ? validateBaseUrl(args.baseUrl) : 'https://atomhouse.cn'
@@ -174,7 +199,7 @@ async function doctor(args) {
   } catch (error) {
     check(false, `${baseUrl}/healthz: ${error.message}`)
   }
-  const token = process.env.ATOMHOUSE_TOKEN
+  const token = await readToken({ account: args.account })
   if (!token) {
     console.log('• ATOMHOUSE_TOKEN is not set; run the device flow from SKILL.md before API calls')
   } else {
@@ -195,8 +220,18 @@ function chooseBaseUrl(args) {
   return args.baseUrl ? validateBaseUrl(args.baseUrl) : ''
 }
 
+function readStdin() {
+  return new Promise((resolve, reject) => {
+    let body = ''
+    process.stdin.setEncoding('utf8')
+    process.stdin.on('data', (chunk) => { body += chunk })
+    process.stdin.on('end', () => resolve(body))
+    process.stdin.on('error', reject)
+  })
+}
+
 async function list(args) {
-  const root = skillsDir(args)
+  const root = resolveTarget({ target: args.target || 'claude', project: args.project, dir: args.dir }).root
   const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
   const skills = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
   if (skills.length === 0) console.log(`No skills in ${root}`)
@@ -209,6 +244,23 @@ export async function main(argv) {
     console.log(help)
     return
   }
+  if (args.command === 'token') {
+    const account = args.account || 'default'
+    if (args.subcommand === 'path') {
+      console.log(credentialPath(account))
+    } else if (args.subcommand === 'clear') {
+      await removeToken({ account })
+      console.log(`Removed ${credentialPath(account)}`)
+    } else if (args.subcommand === 'set') {
+      const token = process.env.ATOMHOUSE_TOKEN || await readStdin()
+      if (!token.trim()) throw new Error('paste a token on stdin or set ATOMHOUSE_TOKEN')
+      const file = await saveToken(token, { account })
+      console.log(`Saved ${file} (mode 600)`)
+    } else {
+      throw new Error('token needs one of: set, path, clear')
+    }
+    return
+  }
   if (args.command === 'list') {
     await list(args)
     return
@@ -217,9 +269,15 @@ export async function main(argv) {
     await doctor(args)
     return
   }
+  const resolved = resolveTarget({ target: args.target || 'claude', project: args.project, dir: args.dir })
   const baseUrl = chooseBaseUrl(args)
-  const targetRoot = skillsDir(args)
-  const target = await install({ baseUrl, targetRoot, force: args.force })
+  const targetRoot = resolved.root
+  const target = await install({
+    baseUrl,
+    targetRoot,
+    force: args.force,
+    targetKind: resolved.target,
+  })
   const skillFile = path.join(target, 'SKILL.md')
   if (!(await stat(skillFile).catch(() => null))) {
     throw new Error(`installation did not produce ${skillFile}`)
