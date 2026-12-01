@@ -245,6 +245,27 @@ do the signing in.
 
 ## Start here
 
+### MCP from JavaScript
+
+When you can run Node, use the client shipped in `atomhouse-skill` instead of hand-writing JSON-RPC:
+
+```js
+import { AtomHouseMcp } from 'atomhouse-skill'
+
+const client = new AtomHouseMcp({
+  token: process.env.ATOMHOUSE_TOKEN,
+  workspace: 'acme',
+})
+
+const account = await client.bootstrap()
+const tables = await client.callStructured('list_tables', { app: 'shop' })
+```
+
+`client.tools()` lists schemas; `client.call(name, args)` returns the MCP result;
+`client.callStructured(name, args)` returns `structuredContent`. `McpError` is a protocol/transport
+failure, `McpToolError` is a tool saying `isError: true`. The workspace is injected into tool
+arguments unless you set it yourself; `bootstrap` stays account-level.
+
 Every MCP call publishes its own arguments — ask `tools/list` rather than guessing. This document is what a schema cannot tell you: what the platform does, and the order to do it in.
 
 Three kinds of work, and they take different paths:

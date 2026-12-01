@@ -97,3 +97,35 @@ over a file in the home directory. The token is never part of this npm package.
 - It does not create an account.
 - It does not contain a token or any customer data.
 - It does not replace the AtomHouse API's authorization rules.
+
+## Use the MCP client from JavaScript
+
+The package also exports the MCP client, so an agent or script does not need to hand-write
+JSON-RPC. The skill files remain bundled under `skill/`.
+
+```js
+import { AtomHouseMcp, McpToolError } from 'atomhouse-skill'
+
+const client = new AtomHouseMcp({
+  token: process.env.ATOMHOUSE_TOKEN,
+  // baseUrl: 'https://atomhouse.cn',
+  workspace: 'acme',
+})
+
+const account = await client.bootstrap()
+const tools = await client.tools()
+const tables = await client.callStructured('list_tables', { app: 'shop' })
+
+try {
+  await client.call('create_app', { app: 'notes', name: 'Notes' })
+} catch (error) {
+  if (error instanceof McpToolError) {
+    console.error(error.code, error.result.structuredContent)
+  }
+}
+```
+
+`call()` returns the MCP tool result (`content`, `structuredContent`, `isError`).
+`callStructured()` returns `structuredContent` for normal application code. JSON-RPC and
+transport failures throw `McpError`; tool-level failures throw `McpToolError` unless
+`{ throwOnToolError: false }` is passed.

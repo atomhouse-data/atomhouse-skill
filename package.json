@@ -1,6 +1,6 @@
 {
   "name": "atomhouse-skill",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Install the bundled AtomHouse China skill and verify it for Claude Code",
   "type": "module",
   "bin": {
@@ -32,5 +32,10 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./mcp": "./src/mcp/index.js"
   }
 }
