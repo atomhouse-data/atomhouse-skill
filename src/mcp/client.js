@@ -145,7 +145,7 @@ export class AtomHouseMcp {
   }
 
   /** MCP handshake. AtomHouse does not require it, but clients that speak MCP usually do. */
-  async initialize({ clientName = 'atomhouse-skill', clientVersion = '0.1.2' } = {}) {
+  async initialize({ clientName = 'atomhouse-skill', clientVersion = '0.1.3' } = {}) {
     return this.#rpc('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},

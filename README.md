@@ -101,7 +101,9 @@ over a file in the home directory. The token is never part of this npm package.
 ## Use the MCP client from JavaScript
 
 The package also exports the MCP client, so an agent or script does not need to hand-write
-JSON-RPC. The skill files remain bundled under `skill/`.
+JSON-RPC. The skill files remain bundled under `skill/`. `npx atomhouse-skill add` also copies
+the client to `<skill>/mcp/`, so the installed skill is usable without keeping the npm package
+as a dependency.
 
 ```js
 import { AtomHouseMcp, McpToolError } from 'atomhouse-skill'

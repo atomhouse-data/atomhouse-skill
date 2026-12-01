@@ -250,7 +250,8 @@ do the signing in.
 When you can run Node, use the client shipped in `atomhouse-skill` instead of hand-writing JSON-RPC:
 
 ```js
-import { AtomHouseMcp } from 'atomhouse-skill'
+import { AtomHouseMcp } from './mcp/index.js'  // installed next to this skill
+// or, when the npm package is a dependency: from 'atomhouse-skill'
 
 const client = new AtomHouseMcp({
   token: process.env.ATOMHOUSE_TOKEN,

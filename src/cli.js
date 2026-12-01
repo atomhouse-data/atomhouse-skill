@@ -104,6 +104,13 @@ export function extractSkill(files) {
   return { name: root, files: names.map((name) => [name, files[name]]) }
 }
 
+/** Put the executable MCP client beside the markdown skill. A skill that documents JS calls
+ * should carry the implementation, otherwise an offline install has only prose. */
+async function installClient(target) {
+  const source = fileURLToPath(new URL('../src/mcp', import.meta.url))
+  await cp(source, path.join(target, 'mcp'), { recursive: true })
+}
+
 async function install({ baseUrl, targetRoot, force }) {
   const bundled = fileURLToPath(new URL('../skill', import.meta.url))
   if (!baseUrl) {
@@ -114,6 +121,7 @@ async function install({ baseUrl, targetRoot, force }) {
     await rm(target, { recursive: true, force: true })
     await mkdir(targetRoot, { recursive: true })
     await cp(bundled, target, { recursive: true })
+    await installClient(target)
     return target
   }
   const response = await fetch(`${baseUrl}/api/v1/skill.zip`, {
@@ -139,6 +147,7 @@ async function install({ baseUrl, targetRoot, force }) {
     await mkdir(path.dirname(destination), { recursive: true })
     await writeFile(destination, body, { mode: 0o644 })
   }
+  await installClient(target)
   return target
 }
 
