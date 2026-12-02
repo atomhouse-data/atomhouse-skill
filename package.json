@@ -1,7 +1,7 @@
 {
   "name": "atomhouse-skill",
-  "version": "0.1.5",
-  "description": "Install the bundled AtomHouse China skill and verify it for Claude Code",
+  "version": "0.1.6",
+  "description": "Install the AtomHouse skill and connect an agent over MCP",
   "type": "module",
   "bin": {
     "atomhouse-skill": "bin/atomhouse-skill.js"

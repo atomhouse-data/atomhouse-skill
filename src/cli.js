@@ -7,11 +7,12 @@ import { unzipSync } from 'fflate'
 import { resolveTarget, targetNames, writeGenericEntry } from './targets.js'
 import { credentialPath, readToken, removeToken, saveToken } from './credentials.js'
 
-const help = `atomhouse-skill — install the AtomHouse China skill
+const help = `atomhouse-skill — install the AtomHouse skill
 
 Usage:
   npx atomhouse-skill add [options]
   npx atomhouse-skill doctor [options]
+  npx atomhouse-skill login [options]
   npx atomhouse-skill token set [--account NAME]
   npx atomhouse-skill token path [--account NAME]
   npx atomhouse-skill token clear [--account NAME]
@@ -20,7 +21,7 @@ Options:
   --target NAME   claude (default) or generic; generic needs --dir
   --project       Install into ./.claude/skills (Claude target only)
   --dir PATH      Install into an explicit skills directory
-  --base-url URL  Advanced: install from a self-hosted AtomHouse instance
+  --base-url URL  Use another AtomHouse instance (e.g. https://atomhouse.cloud)
   --force         Replace an existing skill directory
   --yes           Accepted for non-interactive scripts
   -h, --help      Show this help
@@ -33,10 +34,11 @@ Token commands store credentials under ~/.config/atomhouse/credentials/, mode 60
 \`doctor\` checks the installed skill, the AtomHouse health endpoint, and whether
 $ATOMHOUSE_TOKEN can read /auth/me. It never prints the token.
 
-This package bundles the China hosted skill, so \`add\` works offline. Use
-atomhouse-cloud-skill for the international service. The optional --base-url
-downloads a fresh skill from a self-hosted instance instead. No token is stored
-by this command.`
+The package bundles a default skill, so \`add\` works offline. Use
+--base-url https://atomhouse.cloud for the international service, or another
+instance URL for a self-hosted one. No token is stored by \`add\`.
+After installing, run \`login\` once to authorize this machine and read the
+installed INSTALL.md for the next steps.`
 
 export function skillsDir({ project = false, dir } = {}) {
   if (dir) return path.resolve(dir)
@@ -56,7 +58,8 @@ export function parseArgs(argv) {
     args.command !== 'add' &&
     args.command !== 'list' &&
     args.command !== 'doctor' &&
-    args.command !== 'token'
+    args.command !== 'token' &&
+    args.command !== 'login'
   ) {
     throw new Error(`unknown command "${args.command}"; try \`npx atomhouse-skill --help\``)
   }
@@ -178,6 +181,66 @@ async function install({ baseUrl, targetRoot, force, targetKind }) {
   return target
 }
 
+/** Sign this machine in with the platform's device flow.
+ *
+ * The browser does the password/2FA part; this process only prints the link and polls. The
+ * token is written to the same private credential file the MCP client reads, never printed.
+ */
+async function login(args) {
+  const baseUrl = validateBaseUrl(args.baseUrl || 'https://atomhouse.cn')
+  const account = args.account || 'default'
+  const started = await postJson(`${baseUrl}/api/v1/auth/device`, {
+    client_name: 'atomhouse-skill',
+  })
+  const deviceCode = started.device_code
+  if (!deviceCode) throw new Error('the instance did not return a device code')
+  console.log('')
+  console.log('Open this link and approve the sign-in (10 minutes):')
+  console.log(`  ${started.verification_uri_complete}`)
+  console.log('')
+  console.log(`Code, if you are reading this on another device: ${started.user_code}`)
+  console.log('')
+  const expires = Number(started.expires_in) > 0 ? Number(started.expires_in) : 600
+  const deadline = Date.now() + expires * 1000
+  while (Date.now() < deadline) {
+    const poll = await postJson(`${baseUrl}/api/v1/auth/device/token`, {
+      device_code: deviceCode,
+      wait_seconds: 25,
+    })
+    if (poll.status === 'approved') {
+      if (!poll.access_token) throw new Error('approval returned no access token')
+      const file = await saveToken(poll.access_token, { account })
+      console.log(`Signed in. Token saved to ${file} (mode 600).`)
+      return
+    }
+    if (poll.status === 'denied') throw new Error('the sign-in was denied')
+    if (poll.status === 'expired') throw new Error('the sign-in code expired; run login again')
+    if (poll.status === 'consumed') throw new Error('the sign-in code was already used; run login again')
+    if (poll.status !== 'pending') throw new Error(`unexpected sign-in status: ${poll.status}`)
+  }
+  throw new Error('the sign-in timed out; run login again')
+}
+
+async function postJson(url, body) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60_000),
+  })
+  const text = await response.text()
+  let parsed
+  try {
+    parsed = text ? JSON.parse(text) : {}
+  } catch {
+    throw new Error(`AtomHouse returned non-JSON (${response.status})`)
+  }
+  if (!response.ok) {
+    throw new Error(parsed?.error?.message || `AtomHouse request failed (${response.status})`)
+  }
+  return parsed
+}
+
 async function doctor(args) {
   const resolved = resolveTarget({ target: args.target || 'claude', project: args.project, dir: args.dir })
   const root = resolved.root
@@ -204,7 +267,7 @@ async function doctor(args) {
   }
   const token = await readToken({ account: args.account })
   if (!token) {
-    console.log('• ATOMHOUSE_TOKEN is not set; run the device flow from SKILL.md before API calls')
+    console.log('• No token found; run: npx atomhouse-skill login')
   } else {
     try {
       const me = await fetch(`${baseUrl}/api/v1/auth/me`, {
@@ -297,6 +360,10 @@ export async function main(argv) {
     console.log(help)
     return
   }
+  if (args.command === 'login') {
+    await login(args)
+    return
+  }
   if (args.command === 'token') {
     const account = args.account || 'default'
     if (args.subcommand === 'path') {
@@ -338,5 +405,12 @@ export async function main(argv) {
   }
   console.log(`Installed ${path.basename(target)} into ${target}`)
   console.log('Restart your agent or reload skills.')
+  console.log('')
+  console.log('Next:')
+  console.log('  1. Sign in once so this machine can reach AtomHouse:')
+  console.log(`     npx atomhouse-skill login${baseUrl ? ` --base-url ${baseUrl}` : ''}`)
+  console.log(`  2. Read the installed guide: ${path.join(target, 'INSTALL.md')}`)
+  console.log(`     The full usage guide is: ${path.join(target, 'SKILL.md')}`)
+  console.log('  3. Ask your agent to use the installed AtomHouse skill.')
   console.log('Check the installation with: npx atomhouse-skill doctor')
 }

@@ -1,13 +1,12 @@
 # atomhouse-skill
 
-**The AtomHouse China skill for Claude Code and other agent runtimes.**
+**The AtomHouse skill for Claude Code and other agent runtimes.**
 
-It teaches an agent how to use an AtomHouse China account as the backend for an
-application: create apps and tables, query with DuckDB SQL, add JavaScript
+It teaches an agent how to use an AtomHouse account as the backend for an application: create apps and tables, query with DuckDB SQL, add JavaScript
 functions and triggers, store files, publish sites, and manage app access.
 
 This is a **skill package**, not the AtomHouse server. You still need an
-AtomHouse China account and a token for that account.
+AtomHouse account and a token for that account.
 
 ## What the agent can do after installing it
 
@@ -38,13 +37,17 @@ no inventory of your data — the agent asks AtomHouse for that at runtime.
 
 ## Which package should I use?
 
-| Service | npm package | Skill name | Endpoint |
-|---|---|---|---|
-| AtomHouse China | `atomhouse-skill` | `atomhouse` | `https://atomhouse.cn` |
-| AtomHouse Cloud (global) | `atomhouse-cloud-skill` | `atomhouse-cloud` | `https://atomhouse.cloud` |
+The default is AtomHouse's hosted service at `https://atomhouse.cn`. For the
+international service, use the same package with:
 
-The two packages install different skill names and token paths, so both can be
-installed on the same machine.
+```bash
+npx atomhouse-skill add --base-url https://atomhouse.cloud
+```
+
+`add` is offline for the default skill. `--base-url` downloads that instance's
+fresh skill package instead, so the endpoint, sign-in links and examples match
+the service you chose. The separate `atomhouse-cloud-skill` package remains
+available for agents that install the two skills side by side.
 
 ## Install
 
@@ -74,6 +77,23 @@ atomhouse/reference/*
 
 No network request is made and no token is stored by the installer.
 
+After installing, authorize this machine once:
+
+```bash
+npx atomhouse-skill login
+```
+
+It prints a link and a short code, opens the platform's device approval, waits
+for you to approve it, and stores the token under
+`~/.config/atomhouse/credentials/` with mode 600. The token is never printed.
+
+For the international service:
+
+```bash
+npx atomhouse-skill add --base-url https://atomhouse.cloud
+npx atomhouse-skill login --base-url https://atomhouse.cloud
+```
+
 Project-local installation:
 
 ```bash
@@ -92,7 +112,7 @@ npx atomhouse-skill add --base-url https://atomhouse.example.com
 npx atomhouse-skill doctor
 ```
 
-This checks that the skill files are installed, that `https://atomhouse.cn`
+This checks that the skill files are installed, that the selected AtomHouse endpoint
 answers, and — if `ATOMHOUSE_TOKEN` is set — that the token is accepted. It
 never prints the token.
 
