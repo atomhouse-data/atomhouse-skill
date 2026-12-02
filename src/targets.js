@@ -19,6 +19,27 @@ export const TARGETS = {
       return path.join(base, 'skills')
     },
   },
+  codex: {
+    label: 'Codex',
+    entry: 'SKILL.md',
+    root: () => path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'skills'),
+  },
+  dsh: {
+    label: 'DeepSeek Harness',
+    entry: 'SKILL.md',
+    root: () => path.join(process.env.DSH_HOME || path.join(homedir(), '.dsh'), 'skills'),
+  },
+  cursor: {
+    label: 'Cursor',
+    entry: 'SKILL.md',
+    root: () => path.join(process.env.CURSOR_HOME || path.join(homedir(), '.cursor'), 'skills'),
+  },
+  workbuddy: {
+    label: 'WorkBuddy',
+    entry: 'SKILL.md',
+    root: () =>
+      path.join(process.env.WORKBUDDY_HOME || path.join(homedir(), '.workbuddy'), 'skills'),
+  },
   generic: {
     label: 'generic skill directory',
     entry: 'AGENTS.md',

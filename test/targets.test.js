@@ -39,3 +39,22 @@ test('tokens are stored outside the skill directory with owner-only permissions'
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('agent targets resolve to their home skills directories', () => {
+  const old = {}
+  for (const key of ['CODEX_HOME', 'DSH_HOME', 'CURSOR_HOME', 'WORKBUDDY_HOME']) {
+    old[key] = process.env[key]
+    process.env[key] = `/tmp/${key.toLowerCase()}`
+  }
+  try {
+    assert.equal(resolveTarget({ target: 'codex' }).root, '/tmp/codex_home/skills')
+    assert.equal(resolveTarget({ target: 'dsh' }).root, '/tmp/dsh_home/skills')
+    assert.equal(resolveTarget({ target: 'cursor' }).root, '/tmp/cursor_home/skills')
+    assert.equal(resolveTarget({ target: 'workbuddy' }).root, '/tmp/workbuddy_home/skills')
+  } finally {
+    for (const [key, value] of Object.entries(old)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+})

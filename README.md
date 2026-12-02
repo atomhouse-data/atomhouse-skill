@@ -49,6 +49,23 @@ fresh skill package instead, so the endpoint, sign-in links and examples match
 the service you chose. The separate `atomhouse-cloud-skill` package remains
 available for agents that install the two skills side by side.
 
+## Supported agents
+
+The same skill format works in each of these runtimes; the installer writes to
+the runtime's home skills directory:
+
+| Agent | Command | Default directory |
+|---|---|---|
+| Claude Code | `npx atomhouse-skill add --target claude` | `~/.claude/skills/atomhouse` |
+| Codex | `npx atomhouse-skill add --target codex` | `~/.codex/skills/atomhouse` |
+| DeepSeek Harness | `npx atomhouse-skill add --target dsh` | `~/.dsh/skills/atomhouse` |
+| Cursor | `npx atomhouse-skill add --target cursor` | `~/.cursor/skills/atomhouse` |
+| WorkBuddy | `npx atomhouse-skill add --target workbuddy` | `~/.workbuddy/skills/atomhouse` |
+| Other filesystem agents | `npx atomhouse-skill add --target generic --dir /path/to/skills` | your directory |
+
+`CODEX_HOME`, `DSH_HOME`, `CURSOR_HOME` and `WORKBUDDY_HOME` override the
+respective home directory. `--project` applies to Claude Code only.
+
 ## Install
 
 ```bash
