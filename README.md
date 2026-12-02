@@ -76,8 +76,12 @@ With no `--target` or `--dir`, an interactive terminal asks which agent you are 
 
 ```text
 1. Claude Code
-2. Another filesystem agent
-3. MCP-only (print config, install nothing)
+2. Codex
+3. DeepSeek Harness
+4. Cursor
+5. WorkBuddy
+6. Another filesystem agent (choose a skills directory)
+7. MCP-only (print the connection config, install no files)
 0. Cancel
 ```
 
