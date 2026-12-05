@@ -266,6 +266,67 @@ with `{"requests_open": false}`) does not appear in the request list and refuses
 calls in this document or by an invitation carrying an app role. So "closed" means "no new people
 by asking", not "nobody new".
 
+### Automatic access (`auto_join`)
+
+An app can also be open without review. When `auto_join` is on, a person who signs in becomes a
+workspace **member** and receives one chosen app role immediately — no request, no approval, no
+second reload. The site login gate does this before it renders the page.
+
+Configure it with REST, because app settings have no MCP tool:
+
+```text
+PATCH https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}
+{"requests_open": true, "auto_join": true, "auto_join_role": "member"}
+```
+
+`auto_join_role` must name a role that already exists. `GET …/apps/{app}` reports
+`auto_join`, `auto_join_role` and `requests_open`. Turning auto-join on also keeps
+`requests_open` on; the two settings cannot disagree.
+
+Use it only when **every account that can sign in should hold that role**. The built-in
+`member` role can write every table, so auto-joining into it is equivalent to opening the
+database to anyone who signs in. If you want automatic access with narrower scope, create a
+role first and name it here. Existing roles are not overwritten.
+
+### Sign-in methods on this instance
+
+`GET /api/v1/auth/config` takes no credentials and answers what this deployment has switched on:
+
+```json
+{ "email_enabled": true, "google_enabled": true, "allow_registration": true, "captcha_required": true }
+```
+
+| Sign-in | What it is | Can an agent use it? |
+|---|---|---|
+| **device** | a code the person approves in their own browser | **Yes — always, and it is the default** |
+| **password** | `POST /auth/login` with an address and password | **Yes**, when `email_enabled` — it returns an `access_token` |
+| **google** | an OAuth redirect that ends with a cookie and `/app/` | **No.** It never returns a token, and the callback lands in a browser |
+
+`allow_registration: false` means nobody can make a new account: the person needs one that already
+exists, and the device flow still works for it. `captcha_required: true` means sign-up asks for
+characters from an image — a step you cannot complete, which is the other reason to let the person
+do the signing in.
+
+### Testing with a borrowed account (`test_account`)
+
+You cannot test a sign-in form without an account to sign in with. `test_account` borrows one for 30 minutes:
+
+```
+test_account { "workspace": "<slug>" }
+→ { "email": "test-<workspace-id>@test.invalid", "password": "...",
+    "expires_at": "...", "lease_minutes": 30, "reused": true, "cleanup": "..." }
+```
+
+- **The password changes every time it is borrowed.** Calling `test_account` again inside your lease returns the same account with a fresh password.
+- **Do not put real data in it.** The account is deleted automatically after three days, but rows written to shared tables and workspace/app memberships stay until you remove them.
+- **Clean up before returning:**
+  1. Undo any membership or role grants you gave the test account (`remove_member { "workspace": "<slug>", "user": "test-...@test.invalid" }`), and delete any test rows it inserted. Because the account is reused across sessions, leftover grants pollute the next test.
+  2. Release the lease immediately so the next caller does not get `409`:
+     ```
+     return_test_account { "workspace": "<slug>" }
+     → { "released": true }
+     ```
+
 ### Moving a column from email to id
 
 An app built before this rule stores addresses where it should store ids. There is no automatic

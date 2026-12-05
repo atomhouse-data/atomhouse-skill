@@ -164,3 +164,21 @@ POST /apps/{app}/import?table=students&create=true
 4. **Column names come from the header row** and must match the table's columns. A typo is a validation error naming the column, not a silent null.
 
 Export is the mirror: `GET /apps/{app}/tables/{table}/export?format=csv` streams the table back. It obeys row policies, so a restricted caller exports only what they can see, and it refuses rather than truncating when the result would exceed the response limit.
+
+## Sizes and limits
+
+These are refused with a clear code, not silently truncated:
+
+| Operation | Limit | Code |
+|---|---|---|
+| Rows one table may **hold** | the plan's `max_rows_per_table` (10k free → 1M flagship), checked when a write would cross it | `limit_exceeded` |
+| `read_rows` page size | `ATOMHOUSE_MAX_PAGE_SIZE` (500); page with `offset` for the rest. With no `order`, rows are ordered by primary key, so pages neither repeat nor skip | — |
+| `query` / export rows returned | **no row cap** — only `ATOMHOUSE_MAX_RESPONSE_BYTES`, and an over-large response is cut and reports `truncated` | — |
+| Upload (`/objects`, `/import`) | `ATOMHOUSE_MAX_UPLOAD_BYTES` (64 MiB) | `limit_exceeded` |
+| Function source | 256 KiB | `validation` |
+| Statement runtime | `ATOMHOUSE_SQL_TIMEOUT_MS` (15 s) | `limit_exceeded` or `timeout` |
+
+**A query is not a page.** It returns what the table holds, and the row ceiling is capacity,
+enforced on writes — so reading a 500k-row table is a large response, not a refused one. Watch
+`truncated`; when it is set, the answer was cut by bytes, and the fix is to aggregate or page
+rather than to re-run the same statement.

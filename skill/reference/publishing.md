@@ -106,6 +106,40 @@ await fetch('/api/v1/auth/logout', {
 location.reload()
 ```
 
+### Reviewing access requests from a site
+
+A site access session can read and write this app's tables, query, objects and invoke its
+functions. It cannot change schema or manage the app, its roles, members, credentials or sites.
+
+If the page is for workspace owners/admins, a site access session may review requests from the
+app itself:
+
+```text
+GET   /api/v1/workspaces/{ws}/apps/{app}/requests?status=pending
+PATCH /api/v1/workspaces/{ws}/apps/{app}/requests/{id}
+      {"status": "approved" | "rejected", "note": "optional",
+       "role": "optional existing app role"}
+```
+
+Only an owner/admin's **access** session may list everyone's requests or decide one. A
+request-only session can see only its own request and cannot approve anything.
+
+## Live updates over WebSocket
+
+A page that must react without polling — chat, a game, a live dashboard — can open a
+WebSocket at `https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}/realtime`. Use the **app-scoped**
+path from a published site: a site session is limited to its app, and the workspace-level
+`/workspaces/{ws}/realtime` is for the console and is refused to a site session. The page
+subscribes to a table and may pass a structured `filter` (for example `{"room_id": 7}`). It
+receives a `snapshot` followed by `change` messages containing `event_id`, `before`, and
+`after`. Keep the socket on the site's own origin; the site CSP allows that socket with
+`connect-src 'self'`, while an arbitrary third-party WebSocket host is blocked.
+
+This is not a substitute for functions: functions run server-side work; WebSocket pushes
+changes to a browser. Delivery is best effort, with no replay after reconnect. Re-fetch
+the snapshot after reconnecting and deduplicate with `event_id`. Do not use it for
+tables with row/column policies; those subscriptions are refused in this version.
+
 ## What an anonymous visitor gets
 
 A published page is public; the API behind it is not. With no session cookie:
