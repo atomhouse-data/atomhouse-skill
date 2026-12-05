@@ -466,6 +466,21 @@ requires an App Role. `bootstrap` lists only apps and tables that role can reach
 the role's row and column rules, and only the app's `admin` role may run DDL. A workspace
 `member` without an App Role gets `forbidden` — ask for access instead of retrying.
 
+**Across apps:** MCP `query` is deliberately scoped to one app. To join two apps in the same
+workspace, use the workspace REST endpoint, not an MCP tool:
+
+```bash
+POST /api/v1/workspaces/{ws}/query
+{"sql": "SELECT ... FROM app_shop.orders o JOIN app_crm.customers c ON c.id = o.customer_id"}
+```
+
+SQL names the schema (`app_shop`), not the app slug (`shop`); `bootstrap` returns each app's
+`schema`. The endpoint sees every app the caller may read, and checks each one separately. Row
+and column policies still apply: if a non-admin holds roles in several apps whose rows/columns
+are restricted, a statement touching more than one of them is refused — run it against the one
+app whose role should be applied. An owner or admin is not narrowed by app roles and can join
+across apps.
+
 **`describe_table` before any SQL** — a guessed column name is the most common refused call — and **`tools/list` before guessing an argument**. DuckDB is not Postgres; read [Dates](reference/data.md#dates) and [SQL](reference/data.md#sql) before writing date or grouping logic.
 
 **Letting somebody in.** When the person says "add my colleague", "invite them", or "how do I give
