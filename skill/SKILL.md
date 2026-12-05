@@ -958,7 +958,7 @@ needs to read, set `readonly: true` — do not rely on the prompt.
 | `503` with a model connection message | The workspace has no model connection configured. | Stop and ask the person to open an app's **AI** tab → **Add a model**, then retry once. |
 | `413` | The upload or request body is over the size limit. | Compress, split the file/request, or import in smaller batches. |
 | `504` | The workspace is busy or the statement exceeded its timeout. | Retry after a short delay; for a repeatedly slow query, aggregate or narrow it first. |
-| `missing x-csrf-token header` | A non-GET request (`POST /query`, a write, logout) was sent without the CSRF token. | Use the page's request helper; read the token/cookie the instance sets and attach the header. |
+| `missing x-csrf-token header` | A non-GET request (`POST /query`, a write, logout) was sent without the CSRF token. | Use the page's request helper; read `atomhouse_csrf__<app>` first, then `atomhouse_csrf`, and send it as `x-csrf-token`. |
 | `forbidden` on an app tool | The caller reaches the workspace but holds no App Role for that app. | Ask for app access; do not retry the same call or infer that the app is empty. |
 
 ## What this platform does not do
