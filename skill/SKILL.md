@@ -493,11 +493,18 @@ you cannot JOIN two apps from an MCP query. When a result needs data from two ap
 with its own `query` (or app REST query) and merge the rows in your code. Do not attempt a
 two-schema SQL statement there.
 
-The workspace REST endpoint `POST /api/v1/workspaces/{ws}/query` is a separate capability, not an
-MCP tool. It exists for a workspace owner/admin who needs a cross-app statement; SQL names schemas
-(`app_shop`), not slugs, and the endpoint checks every app. For a non-admin holding app roles,
-row/column policies can make a multi-app statement refused; run it against the one app whose role
-applies. If you are not sure which path you have, stay with per-app queries and merge.
+A workspace owner/admin can use the read-only MCP tool `query_workspace` for a cross-app
+statement:
+
+```json
+{"name": "query_workspace", "arguments": {"workspace": "acme", "sql": "SELECT ... FROM app_shop.orders o JOIN app_crm.customers c ON c.id = o.customer_id"}}
+```
+
+SQL names schemas (`app_shop`), not slugs. `query_workspace` is read-only and refuses writes; it is
+unavailable to workspace members and app credentials. The separate REST endpoint
+`POST /api/v1/workspaces/{ws}/query` has its own per-app checks and is not governed by this
+owner/admin-only rule. For a non-admin with app roles, use app-scoped queries and merge in code;
+row and column policies apply per app.
 
 **`describe_table` before any SQL** — a guessed column name is the most common refused call — and **`tools/list` before guessing an argument**. DuckDB is not Postgres; read [Dates](reference/data.md#dates) and [SQL](reference/data.md#sql) before writing date or grouping logic.
 
@@ -988,7 +995,8 @@ That costs one call and returns the real parameter names, which is cheaper than 
 | `create_table` / `drop_table` | create and remove tables; **`ALTER TABLE` goes through `query`** |
 | `list_tables` / `describe_table` | what exists |
 | `create_model` / `list_models` | save a SELECT as a named view, and see them |
-| `read_rows` / `query` | read |
+| `read_rows` / `query` | read; `query` is scoped to one app |
+| `query_workspace` | read-only SQL across every app; workspace owner/admin only |
 | `insert_rows` / `update_rows` / `delete_rows` | write |
 | `deploy_function` / `test_function` / `list_functions` | JS endpoints |
 | `create_trigger` / `list_triggers` / `delete_trigger` | run a function on an event |
