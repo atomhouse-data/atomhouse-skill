@@ -5,6 +5,24 @@ description: "Build a working web app on atomhouse, a self-hosted data platform:
 
 # atomhouse
 
+> **Hosted AtomHouse Cloud:** opening a published site normally signs the visitor
+> in through the platform gate. Do **not** build a login or registration form in
+> the page, and do not call `/auth/login` or `/auth/register` from it. Use
+> `GET /auth/me` for the current member.
+>
+> **Public-access sites are the exception.** If this site is approved for anonymous
+> access and its application needs an identity for data or writes, use AtomHouse
+> SSO: redirect the whole page to
+> `https://atomhouse.cn/api/v1/site-auth?return=<encodeURIComponent(location.href)>`. Do not
+> collect an AtomHouse password in the page. After the redirect returns, call
+> `/auth/me`; the site now has its own app-scoped session.
+>
+> **Logout belongs to the site.** The platform does not draw a logout button.
+> Implement it with `POST /auth/logout` (CSRF header), then `location.reload()`;
+> never leave the app on screen after logout. If an existing page has a password
+> login form, replace it with the SSO redirect. The rest of this document is
+> unchanged.
+
 > First time here? **Read [INSTALL.md](INSTALL.md) first** — it is shorter than
 > this file and gets you connected.
 
@@ -424,15 +442,29 @@ app itself:
 ```text
 GET   /api/v1/workspaces/{ws}/apps/{app}/requests?status=pending
 PATCH /api/v1/workspaces/{ws}/apps/{app}/requests/{id}
-      {"status": "approved" | "rejected", "note": "optional"}
+      {"status": "approved" | "rejected", "note": "optional",
+       "role": "optional existing app role"}
 ```
 
 Only an owner/admin's **access** session may list everyone's requests or decide one. A
 request-only session can see only its own request and cannot approve anything.
 
+`role` is optional and must name an app role that already exists. Without it, approval follows
+the request's capability: `read` gets `reader`, `write` gets `member`. Passing a role is how an
+operator grants a deliberately narrower or domain-specific role (for example `parent`) instead
+of the default. An approval never creates a role; if `reader` was deleted and no role is passed,
+a `read` approval fails instead of resurrecting it. The workspace membership added by an approval
+is always `member` — an access request never grants workspace `owner` or `admin`.
+
 **Analysing data that is already here.** Pure MCP, no app and no page:
 
 `bootstrap` → `describe_table` → `query` (or `read_rows`). That is the whole loop. `create_model` saves a query you run more than once.
+
+**MCP permissions:** a workspace role admits the workspace, not every app. Every app-scoped tool
+requires an App Role. `bootstrap` lists only apps and tables that role can reach;
+`list_tables` and `describe_table` are filtered or refused for the same reason. `query` applies
+the role's row and column rules, and only the app's `admin` role may run DDL. A workspace
+`member` without an App Role gets `forbidden` — ask for access instead of retrying.
 
 **`describe_table` before any SQL** — a guessed column name is the most common refused call — and **`tools/list` before guessing an argument**. DuckDB is not Postgres; read [Dates](reference/data.md#dates) and [SQL](reference/data.md#sql) before writing date or grouping logic.
 
@@ -550,13 +582,17 @@ These are refused with a clear code, not silently truncated:
 
 | Operation | Limit | Code |
 |---|---|---|
-| `read_rows`, `query` rows returned | `ATOMHOUSE_MAX_ROWS` (1000) | `limit_exceeded` |
-| CSV export | same as above; a bigger table is refused outright | `limit_exceeded` |
+| Rows one table may **hold** | the plan's `max_rows_per_table` (10k free → 1M flagship), checked when a write would cross it | `limit_exceeded` |
+| `read_rows` page size | `ATOMHOUSE_MAX_PAGE_SIZE` (500); page with `offset` for the rest. With no `order`, rows are ordered by primary key, so pages neither repeat nor skip | — |
+| `query` / export rows returned | **no row cap** — only `ATOMHOUSE_MAX_RESPONSE_BYTES`, and an over-large response is cut and reports `truncated` | — |
 | Upload (`/objects`, `/import`) | `ATOMHOUSE_MAX_UPLOAD_BYTES` (64 MiB) | `limit_exceeded` |
 | Function source | 256 KiB | `validation` |
 | Statement runtime | `ATOMHOUSE_SQL_TIMEOUT_MS` (15 s) | `limit_exceeded` or `timeout` |
 
-To dump a table larger than the export limit, aggregate it first or page through it with `offset`; there is no single-call full dump.
+**A query is not a page.** It returns what the table holds, and the row ceiling is capacity,
+enforced on writes — so reading a 500k-row table is a large response, not a refused one. Watch
+`truncated`; when it is set, the answer was cut by bytes, and the fix is to aggregate or page
+rather than to re-run the same statement.
 
 ## Managing the workspace
 
@@ -592,10 +628,9 @@ configured role instead of queueing it:
 `{ "status": "approved", "auto_joined": true, "role": "member" }`. Otherwise it stays pending
 until an admin decides.
 
-An approval can pass an existing app role in `role`. Without it, `read` gets `reader` and `write`
-gets `member`. A deleted `reader` is not resurrected; the approval fails and asks for a role.
-The workspace membership added by an approval is always `member`, never `owner` or `admin`. The
-app permission page reviews only its own app; the workspace access page reviews every app.
+The app's own **Access** page lists and decides requests for that app only. The workspace
+**Access** page lists every app's pending requests and decides each one; both use the same
+endpoint and role rule.
 
 Asking twice is not an error: while one is pending the call returns the existing request with
 `duplicate: true`, so a page may call it from a button without tracking state. Re-sending with a
@@ -673,9 +708,13 @@ to a server — never to a browser. If the app has a server-side consumer, see
 ### Live updates
 
 A page that must react without polling — chat, a game, a live dashboard — can open a
-WebSocket at `https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}/realtime`. Use the app-scoped path from a published site; the workspace-level path is for the console. The page subscribes to a table
-and may pass a structured `filter` (for example `{"room_id": 7}`). It receives a
-`snapshot` followed by `change` messages containing `event_id`, `before`, and `after`.
+WebSocket at `https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}/realtime`. Use the **app-scoped**
+path from a published site: a site session is limited to its app, and the workspace-level
+`/workspaces/{ws}/realtime` is for the console and is refused to a site session. The page
+subscribes to a table and may pass a structured `filter` (for example `{"room_id": 7}`). It
+receives a `snapshot` followed by `change` messages containing `event_id`, `before`, and
+`after`. Keep the socket on the site's own origin; the site CSP allows that socket with
+`connect-src 'self'`, while an arbitrary third-party WebSocket host is blocked.
 
 This is not a substitute for functions: functions run server-side work; WebSocket pushes
 changes to a browser. Delivery is best effort, with no replay after reconnect. Re-fetch
@@ -811,10 +850,30 @@ from every new photo is a trigger on insert; extracting them once by hand and wr
 into a column means asking again next week. See
 [reference/functions.md#calling-a-model](reference/functions.md#calling-a-model).
 
+## Before you build an AI feature
+
+**A feature that calls a model cannot be built against a workspace with no model connection.** Do
+not scaffold it and do not treat the first `503` as "the model said nothing"; stop before you write
+the page or function.
+
+Check it in the first `bootstrap` call. The selected `workspace.ai_configured` (or the matching
+entry in `workspaces`) is `false` when the workspace has no model connection. If it is false:
+
+1. **Stop.** Tell the person, in their language, that the workspace needs a model connection first.
+2. **Say where to configure it:** open any app's **AI** tab (中文：**应用 → AI**), then click
+   **「添加大模型」** / **Add a model**. This connection is workspace-wide, so configuring it from
+   one app's AI tab enables it for the whole workspace.
+3. Wait for them to add one (name, protocol, endpoint, key and at least one model), then continue.
+
+Do not invent a fallback model, do not hide the `503`, and do not keep building around the missing
+connection. `POST /workspaces/{ws}/apps/{app}/ai` answers `503` with a message naming the missing
+connection until one is configured; surface that message to the person rather than catching it.
+
 ## A model, from a function
 
-A workspace owner configures a model connection once in Settings → AI models. After that a page or a
-function can use it, on the workspace's key and against its quota.
+A workspace owner configures a model connection once from any app's **AI** tab (中文：**应用 → AI**)
+by clicking **「添加大模型」**. After that a page or a function can use it, on the workspace's key
+and against its quota.
 
 **One decision, and it is decididable.** Ask where the result goes:
 

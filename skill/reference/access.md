@@ -130,9 +130,8 @@ PATCH /api/v1/workspaces/{ws}/apps/{app}/requests/{id}
 
 - `role` is optional; it must already exist in this app.
 - Omitted: a `read` request gets `reader`, a `write` request gets `member`.
-- The default `read` path creates `reader` only when it was not deliberately deleted. If an
-  operator deleted `reader`, a default `read` approval fails; pass another existing role or
-  recreate it.
+- The default `read` path creates `reader` only when it was not deliberately deleted. If an operator
+  deleted `reader`, a default `read` approval fails; pass another existing role or recreate it.
 - Approval never creates an app role when `role` is explicit.
 - The workspace membership added by `join_workspace` is always `member`; an approval cannot grant
   workspace `owner` or `admin`.
@@ -337,7 +336,7 @@ value in a plain text file until somebody deletes it. When a token is the wrong 
 
 ```bash
 curl -s -X POST https://your-instance/api/v1/auth/logout -H "Authorization: Bearer $OLD"
-rm -f ~/.atomhouse/credentials/atomhouse.token
+rm -f ~/.config/atomhouse/credentials/<account>.token
 ```
 
 There is no refresh token, so nothing re-issues a credential after this; the device flow is how a new
