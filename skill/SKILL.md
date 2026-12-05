@@ -23,6 +23,11 @@ description: "Build a working web app on atomhouse, a self-hosted data platform:
 > login form, replace it with the SSO redirect. The rest of this document is
 > unchanged.
 
+> **Reference files:** links such as `reference/functions.md` are relative to the directory
+> containing this `SKILL.md`, not the workspace cwd. If your runtime injected only `SKILL.md`, read
+> the reference files from the installed skill directory by absolute path. The index is
+> `reference/README.md`.
+
 > First time here? **Read [INSTALL.md](INSTALL.md) first** — it is shorter than
 > this file and gets you connected.
 
@@ -104,7 +109,7 @@ Call `bootstrap` with no arguments. It returns the account, every workspace you 
 
 Then pass `workspace` on every other tool. **If you omit it, the call goes to the person's default workspace** — the one marked as such, which starts out as the first they created. That is a convenience, not an assumption: when the person has said which workspace they mean, name it.
 
-**Without `workspace`, the app list is a union across every workspace you can reach, and it does not say which workspace each app belongs to** — the same slug can exist twice with different tables. Never report a count from that call as `your apps` or `your tables`: pass `workspace` for each one and count there.
+**Without `workspace`, the text summary is a union across every workspace you can reach and does not name each app's workspace; the `structuredContent.apps[]` entries do carry `workspace`.** The same slug can exist twice with different tables, so always identify an app by `workspace` + `app`, never by slug alone. Never report a count from the summary as `your apps` or `your tables`: pass `workspace` for each one and count there.
 
 **`bootstrap` does not report whether an app is published** — an app appears there whether it has a site or only a schema. For what you have, count from `bootstrap`; for what is live you must call `site_status` once per app, and say so rather than implying the list was complete.
 
@@ -263,6 +268,19 @@ do the signing in.
 
 ## Start here
 
+**Before you build, check these five things:**
+
+1. **Workspace role:** `bootstrap` must show `workspace.role` as `owner` or `admin` before
+   `create_app`; a `member` cannot manage apps and should ask an admin instead.
+2. **Model configuration:** if the feature calls a model, `workspace.ai_configured` must be
+   `true`; otherwise stop and ask the person to add one (see [Before you build an AI feature](#before-you-build-an-ai-feature)).
+3. **Slug already exists:** check `bootstrap`'s app list before creating; reuse the existing app
+   rather than creating a second one with the same slug.
+4. **Publish or data-only:** decide whether this is a site the person will open. A site needs
+   explicit consent before it goes public; data-only work has nothing to publish.
+5. **Membership access:** if other people will use per-user rows, plan the `set_app_role` call for
+   `member` before the first approval. The default grants every table.
+
 ### MCP from JavaScript
 
 When you can run Node, use the client shipped in `atomhouse-skill` instead of hand-writing JSON-RPC:
@@ -380,11 +398,12 @@ Three kinds of work, and they take different paths:
    `https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}/rest.md` — one app's endpoints, its sign-in flow,
    the CSRF header, and the one mistake that breaks writes on this platform. That document is for
    you to read — the page needs the API, not a markdown file.
-6. **Stop and ask.** Publishing puts the app on a public URL. That is the user's decision, not a
-   build step — say what will go public and wait for an answer.
+6. **Publish when they asked for it.** "Publish", "go live", or "give me the link" is explicit
+   consent; a request to "build an app" alone is not. If consent was not explicit, say what will
+   be public and ask before `publish_site`.
 7. **Publish it** — `publish_site` with a slug and title, then `upload_site_file` for each file,
-   then `site_status` for the URL. It is reversible with `unpublish_site`, which is why asking
-   costs one message rather than a decision nobody can undo.
+   then `site_status` for the URL. It is reversible with `unpublish_site`, so asking when consent
+   was not explicit costs one message rather than a decision nobody can undo.
 
    **End the reply with the URL on its own line, as a bare link.** Not in a sentence, not
    summarised as "your site is published": the address is the thing the person is going to
@@ -466,20 +485,19 @@ requires an App Role. `bootstrap` lists only apps and tables that role can reach
 the role's row and column rules, and only the app's `admin` role may run DDL. A workspace
 `member` without an App Role gets `forbidden` — ask for access instead of retrying.
 
-**Across apps:** MCP `query` is deliberately scoped to one app. To join two apps in the same
-workspace, use the workspace REST endpoint, not an MCP tool:
+## Cross-app data
 
-```bash
-POST /api/v1/workspaces/{ws}/query
-{"sql": "SELECT ... FROM app_shop.orders o JOIN app_crm.customers c ON c.id = o.customer_id"}
-```
+MCP `query` and `create_model` are bound to the app's schema, `app_<slug>`. They load no other
+app's schema: a statement that says `FROM app_other.table` fails with `there is no schema`, and
+you cannot JOIN two apps from an MCP query. When a result needs data from two apps, query each app
+with its own `query` (or app REST query) and merge the rows in your code. Do not attempt a
+two-schema SQL statement there.
 
-SQL names the schema (`app_shop`), not the app slug (`shop`); `bootstrap` returns each app's
-`schema`. The endpoint sees every app the caller may read, and checks each one separately. Row
-and column policies still apply: if a non-admin holds roles in several apps whose rows/columns
-are restricted, a statement touching more than one of them is refused — run it against the one
-app whose role should be applied. An owner or admin is not narrowed by app roles and can join
-across apps.
+The workspace REST endpoint `POST /api/v1/workspaces/{ws}/query` is a separate capability, not an
+MCP tool. It exists for a workspace owner/admin who needs a cross-app statement; SQL names schemas
+(`app_shop`), not slugs, and the endpoint checks every app. For a non-admin holding app roles,
+row/column policies can make a multi-app statement refused; run it against the one app whose role
+applies. If you are not sure which path you have, stay with per-app queries and merge.
 
 **`describe_table` before any SQL** — a guessed column name is the most common refused call — and **`tools/list` before guessing an argument**. DuckDB is not Postgres; read [Dates](reference/data.md#dates) and [SQL](reference/data.md#sql) before writing date or grouping logic.
 
@@ -841,6 +859,11 @@ A function is JavaScript the platform runs. Its whole reason to exist is **work 
 nobody clicks** — a schedule, or a row changing. That is the one thing no page and no REST call can
 do.
 
+> **`atomhouse.ai` only runs inside a task.** A normal function request has a 2-second budget
+> (5 seconds maximum), while a model takes longer to start. Calling `atomhouse.ai` in a request
+> throws and names the task endpoint. If a page is waiting for the answer, call
+> `POST /workspaces/{ws}/apps/{app}/ai` instead.
+
 | A function can | A function cannot |
 |---|---|
 | `atomhouse.query(sql)` — read, policed by the caller | span two tables in one transaction |
@@ -884,7 +907,7 @@ Do not invent a fallback model, do not hide the `503`, and do not keep building 
 connection. `POST /workspaces/{ws}/apps/{app}/ai` answers `503` with a message naming the missing
 connection until one is configured; surface that message to the person rather than catching it.
 
-## A model, from a function
+## Where the model runs
 
 A workspace owner configures a model connection once from any app's **AI** tab (中文：**应用 → AI**)
 by clicking **「添加大模型」**. After that a page or a function can use it, on the workspace's key
@@ -905,6 +928,11 @@ three seconds is what the first case is for.
 say which — a generated frontend uses the capability without being able to read or change the
 configuration. Inside a function, `atomhouse.ai.chat` and `.agent` name one or accept the default.
 
+**There is no JSON mode.** `/ai` returns text plus usage, not a schema-constrained object. If the
+prompt asks for JSON, parse and validate the text in your code, retry once with the validation
+error if it fails, and keep the raw reply. Do not write parsed fields into a table or another
+structured store without the person's explicit confirmation.
+
 **In a function it only works in a task.** A function gets 2 seconds by default and 5 at most; a
 model takes that long to start. Called in a request, `atomhouse.ai` throws and names the task endpoint. A page calling `/ai`
 is a normal request and never sees that error.
@@ -920,6 +948,18 @@ real budget; see the parameter table in the reference.
 **A write the model chose.** `agent` checks the caller's permissions, but the model picks the
 arguments, and a prompt injected through data it reads can pick the wrong ones. If the agent only
 needs to read, set `readonly: true` — do not rely on the prompt.
+
+## Known errors and next steps
+
+| Error or code | What it really means | Next step |
+|---|---|---|
+| `member cannot perform manage_apps` | The caller is a workspace `member`, not an owner/admin. | Use a workspace where they are owner/admin, or ask an admin to create/manage the app. |
+| `there is no schema` | An app-scoped `query` named another app's schema, or used the app slug instead of `app_<slug>`. | Query only the current app; use its schema for SQL, or fetch the other app separately and merge. |
+| `503` with a model connection message | The workspace has no model connection configured. | Stop and ask the person to open an app's **AI** tab → **Add a model**, then retry once. |
+| `413` | The upload or request body is over the size limit. | Compress, split the file/request, or import in smaller batches. |
+| `504` | The workspace is busy or the statement exceeded its timeout. | Retry after a short delay; for a repeatedly slow query, aggregate or narrow it first. |
+| `missing x-csrf-token header` | A non-GET request (`POST /query`, a write, logout) was sent without the CSRF token. | Use the page's request helper; read the token/cookie the instance sets and attach the header. |
+| `forbidden` on an app tool | The caller reaches the workspace but holds no App Role for that app. | Ask for app access; do not retry the same call or infer that the app is empty. |
 
 ## What this platform does not do
 
@@ -953,7 +993,7 @@ That costs one call and returns the real parameter names, which is cheaper than 
 | `deploy_function` / `test_function` / `list_functions` | JS endpoints |
 | `create_trigger` / `list_triggers` / `delete_trigger` | run a function on an event |
 | `assign_app_role` / `list_app_roles` | who may use an app, and as what |
-| `set_app_role` / `list_app_roles` | row and column limits per role |
+| `set_app_role` | define a role's row and column limits |
 | `put_object` / `get_object` / `list_objects` / `delete_object` | files, stored privately |
 | `publish_site` / `upload_site_file` / `site_status` / `unpublish_site` | host the app here |
 | `request_app_access` / `list_access_requests` / `review_access_request` | access requests |
@@ -964,7 +1004,8 @@ That costs one call and returns the real parameter names, which is cheaper than 
 ## Where the rest is
 
 This file is what you need before the first call. The detail is in four documents beside it, each
-readable on its own:
+readable on its own. The paths are relative to this `SKILL.md`; the index is
+[reference/README.md](reference/README.md).
 
 | Document | Read it when |
 |---|---|

@@ -46,9 +46,18 @@ export default function (req) {
 
 ### Calling a model
 
+> **`atomhouse.ai` only works inside a task.** A normal function request has a 2-second budget
+> (5 seconds maximum), while a model takes longer to start. Calling it from a request throws and
+> names the task endpoint. A page waiting for the answer should use
+> `POST /workspaces/{ws}/apps/{app}/ai` instead.
+
 A workspace owner adds a connection once from any app's **AI** tab (中文：**应用 → AI**) by clicking **「添加大模型」** / **Add a model**: name, protocol (`openai` or `anthropic`), endpoint, key, and the models it may use. The connection is workspace-wide, and the key is encrypted and never shown again.
 
 **If it is missing, stop.** `bootstrap` reports `ai_configured: false` for that workspace; tell the person to open **应用 → AI → 添加大模型** before you build the feature. The first `/ai` call otherwise answers `503`; do not catch that and return an empty result, and do not build a fallback.
+
+**No JSON mode.** `/ai` returns text plus usage, not a schema-constrained object. If you ask for
+JSON, validate it in code, retry once with the validation error, and keep the raw text. Do not
+write parsed values into a table without the person's explicit confirmation.
 
 ```js
 export default function () {
