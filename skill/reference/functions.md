@@ -75,6 +75,17 @@ The app AI page's usage card is **app-scoped**: `GET /workspaces/{ws}/apps/{app}
 
 An omitted field in `set_app_ai_config` preserves the existing value. `external_mcp_enabled` and `external_mcp_servers` are optional for that reason; send `external_mcp_servers: []` to clear them. Up to three external MCP servers are allowed, and a blank token on an existing URL keeps the stored token.
 
+### External MCP authentication
+
+Each app has its own external MCP server list (maximum three). A server may use:
+
+- **Static bearer token** — the original mode; leave the token field blank when saving to keep the stored value.
+- **OAuth 2.1** — in the app's **AI** tab, save the URL, click **OAuth 连接 / Connect OAuth**, and approve in the browser. The server's protected-resource and authorization-server metadata are discovered automatically, PKCE is used, and the grant is stored encrypted against this app and URL. Use **重新连接 / Reconnect** when it expires, and **清除授权 / Clear authorization** to remove it.
+
+OAuth access tokens are refreshed silently with the refresh token. If refresh fails, the app AI page marks the server **OAuth expired — reconnect**, and MCP calls return a clear `401` message instead of silently dropping the tools.
+
+The same allowlist (`builtin_tools`) covers host tools and discovered external tools. External tool names look like `mcp_<server-index>_<tool>`; leave the allowlist unset to permit all, or select individual external tools in the app AI tab. Discovery is automatic after saving/connecting and can also be run with **Discover tools**.
+
 **No JSON mode.** `/ai` returns text plus usage, not a schema-constrained object. If you ask for
 JSON, validate it in code, retry once with the validation error, and keep the raw text. Do not
 write parsed values into a table without the person's explicit confirmation.
