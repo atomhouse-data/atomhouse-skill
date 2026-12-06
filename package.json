@@ -1,6 +1,6 @@
 {
   "name": "atomhouse-skill",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Install the AtomHouse skill and connect an agent over MCP",
   "type": "module",
   "bin": {

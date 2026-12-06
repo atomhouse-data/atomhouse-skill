@@ -1,6 +1,6 @@
 ---
 name: atomhouse
-version: 0.5.1
+version: 0.5.2
 description: "Build a working web app on atomhouse, a self-hosted data platform: create an app, design tables, query them with DuckDB SQL, add JS functions and scheduled or row-change triggers, store objects, publish a static site, and scope rows and columns per user. Use when the user mentions atomhouse, or asks for a website, backend, form app or admin panel *with accounts and a database*, or wants to create tables, query data or publish a page on this platform. Not for a static page with no data behind it."
 ---
 
