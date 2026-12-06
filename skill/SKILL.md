@@ -369,7 +369,7 @@ A normal function request has a **2-second default (5-second max)** timeout and 
 ## Before you build an AI feature
 
 > **Gate — check `workspace.ai_configured` in `bootstrap` before writing any AI page or function:**
-> 1. If `workspace.ai_configured` is `false`, **stop immediately**. Tell the person to open any app's **AI** tab (`应用 → AI`), click **`「添加大模型」`** / **Add a model**, and configure a provider and model.
+> 1. If `workspace.ai_configured` is `false`, **stop immediately**. Tell the person to open **Workspace settings → AI** (`工作区设置 → AI`), click **`「添加大模型」`** / **Add a model**, and configure a provider and model; the app's AI tab only selects from that list.
 > 2. **Never swallow `503` from `/ai` into an empty list:** `503` means no model connection is configured; always surface `error.message` from the response body to the user.
 > 3. **Never pass `max_tokens: 1` to a reasoning model:** reasoning consumes the token budget before emitting text, returning an empty reply. Give it a real token budget.
 > 4. **Set `readonly: true` on read-only agents:** `atomhouse.ai.agent` runs with the caller's permissions; use `readonly: true` so prompt injection in table data cannot trigger writes.
@@ -385,7 +385,7 @@ A normal function request has a **2-second default (5-second max)** timeout and 
 |---|---|---|
 | `member cannot perform manage_apps` | Caller is workspace `member`, not `owner`/`admin`. | Switch to an owned workspace or ask an admin to create the app. |
 | `there is no schema` | App-scoped `query` referenced another app's schema or used slug instead of `app_<slug>`. | Query one app at a time and merge in code. |
-| `503` with model connection message | `workspace.ai_configured` is `false`. | Stop and ask the user to configure a model in **App → AI** (`应用 → AI`). |
+| `503` with model connection message | `workspace.ai_configured` is `false`. | Stop and ask the user to configure a model in **Workspace settings → AI** (`工作区设置 → AI`). |
 | `413` / `limit_exceeded` | Upload, row capacity, or payload exceeded limits. | Split uploads/batches; see [Sizes and limits](reference/data.md#sizes-and-limits). |
 | `504` / `timeout` | Workspace connection is busy or SQL exceeded 15s. | Retry after a short pause or aggregate/narrow the query. |
 | `missing x-csrf-token header` | Non-GET browser request omitted the CSRF cookie value. | Read `atomhouse_csrf__<app>` first, then fall back to `atomhouse_csrf`, from `document.cookie`; send it as `x-csrf-token`. |
