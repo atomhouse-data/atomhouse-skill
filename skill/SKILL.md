@@ -368,7 +368,7 @@ A workspace owner/admin can instead call the read-only MCP tool `query_workspace
 - **Yes** → write a JS function (`deploy_function`) and attach a trigger (`create_trigger`).
 - **No** → call REST directly from the page.
 
-A normal function request has a **2-second default (5-second max)** timeout and cannot call `atomhouse.ai`. Work that calls a model or runs up to 5 minutes must run as a task (`POST …/fn/{name}/tasks`). Full API and trigger shapes: [reference/functions.md](reference/functions.md).
+A normal function request has a **2-second default (5-second max)** timeout and cannot call `atomhouse.ai`. Work that calls a model or runs up to 5 minutes must run as a task (`POST …/fn/{name}/tasks`). A function is either **API** or **AI trigger** (`ai_tool: true`); only AI-trigger functions appear in the app AI configuration and as app tools. Full API and trigger shapes: [reference/functions.md](reference/functions.md).
 
 ## Before you build an AI feature
 

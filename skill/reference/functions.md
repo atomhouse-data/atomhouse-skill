@@ -24,6 +24,16 @@ export default function (req) {
 | List | `GET …/functions` | `list_functions` |
 | Call | `POST …/fn/{name}` | — (REST only) |
 
+### Function type: AI trigger
+
+A function has a type: **API** or **AI trigger**. Only AI-trigger functions are shown in the app's AI configuration and exposed to the app agent. Set it when creating/updating:
+
+```json
+{"name": "lookup-order", "source": "…", "ai_tool": true}
+```
+
+Editing an existing function's type is also available through `PATCH …/functions/{name}/ai-tool` and MCP `set_function_tool`. An API-only function is not listed in the AI tab. The app AI page shows the AI-trigger function's model-facing description and optional JSON Schema; those are editable there.
+
 ### What JS can do
 
 | Available | Returns |
