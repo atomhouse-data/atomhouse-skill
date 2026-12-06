@@ -1,9 +1,12 @@
 ---
 name: atomhouse
+version: 0.5.1
 description: "Build a working web app on atomhouse, a self-hosted data platform: create an app, design tables, query them with DuckDB SQL, add JS functions and scheduled or row-change triggers, store objects, publish a static site, and scope rows and columns per user. Use when the user mentions atomhouse, or asks for a website, backend, form app or admin panel *with accounts and a database*, or wants to create tables, query data or publish a page on this platform. Not for a static page with no data behind it."
 ---
 
 # atomhouse
+
+**Version check.** Pass the `version` from this file's frontmatter as `skill_version` on the first `bootstrap`. The response includes the current `skill_version`; a newer one adds `skill_update` with `optional: true` — a recommendation, never a refusal.
 
 > First time here? **Read [INSTALL.md](INSTALL.md) first** — it is shorter than
 > this file and gets you connected.
@@ -377,33 +380,9 @@ A normal function request has a **2-second default (5-second max)** timeout and 
 
 ## AI configuration: workspace vs app
 
-**Workspace settings → AI is human-only.** Only the console (owner/admin) can add, edit, delete or test a model connection, change its endpoint, or set its API key. There is deliberately no MCP tool for those operations, and no tool returns a key.
+Workspace connections are human-only in **Workspace settings → AI**; no MCP tool can add, edit, test or read a key. An app admin can select an existing provider/model and built-in tools with `get_app_ai_config` / `set_app_ai_config` over MCP. The getter returns `available_providers` (names and models only). App AI usage is app-scoped. Full fields and omission rules: [reference/functions.md](reference/functions.md#calling-a-model).
 
-**App AI configuration is available over MCP.** An app owner/admin can call:
-
-```json
-{"name": "get_app_ai_config", "arguments": {"app": "shop"}}
-{"name": "set_app_ai_config", "arguments": {
-  "app": "shop",
-  "provider": "team-model",
-  "model": "fast",
-  "builtin_tools": ["data_query", "data_schema", "file_read"],
-  "agent_max_steps": 8,
-  "external_mcp_enabled": false
-}}
-```
-
-- `get_app_ai_config` also returns `available_providers` (names and model ids only; no keys). Use it to pick a valid `provider`/`model`.
-- `provider` / `model`: choose from the workspace list; `""` clears the app override.
-- `builtin_tools`: allowlist; omit to keep the current policy, `[]` disables all built-ins.
-- `external_mcp_servers`: omit to keep existing servers, `[]` clears them.
-- The app config cannot create a workspace connection or key. If the workspace has none, stop and ask a workspace owner/admin to configure one.
-- App AI usage is **app-scoped**: `GET /workspaces/{ws}/apps/{app}/ai/usage` (app admin) returns this app's tokens/calls and recent calls; it is not the workspace or account total.
-
-## Where the model runs
-
-- **User is waiting on the page, one question at a time, nothing written to tables** → call `POST /api/v1/workspaces/{ws}/apps/{app}/ai` from the page (uses the app's selected model, or the workspace default when the app has no override; returns text + usage, no JSON schema mode — validate JSON in code).
-- **Result is written to a table, triggered on row changes, or batched** → call `atomhouse.ai.chat` or `atomhouse.ai.agent` inside a function **task** (see [reference/functions.md#calling-a-model](reference/functions.md#calling-a-model)).
+**Where it runs:** a waiting page uses `POST /workspaces/{ws}/apps/{app}/ai` (app-selected model, text + usage, no JSON mode); writes, triggers and batches use `atomhouse.ai.chat` or `.agent` inside a function **task** ([reference/functions.md#calling-a-model](reference/functions.md#calling-a-model)).
 
 ## Known errors and next steps
 
