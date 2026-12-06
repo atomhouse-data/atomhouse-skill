@@ -398,6 +398,7 @@ A normal function request has a **2-second default (5-second max)** timeout and 
 - `builtin_tools`: allowlist; omit to keep the current policy, `[]` disables all built-ins.
 - `external_mcp_servers`: omit to keep existing servers, `[]` clears them.
 - The app config cannot create a workspace connection or key. If the workspace has none, stop and ask a workspace owner/admin to configure one.
+- App AI usage is **app-scoped**: `GET /workspaces/{ws}/apps/{app}/ai/usage` (app admin) returns this app's tokens/calls and recent calls; it is not the workspace or account total.
 
 ## Where the model runs
 
