@@ -50,6 +50,7 @@ site_status       { "workspace": "acme", "app": "shop" }
   only for a connection that dropped mid-request, which looks the same from the client and is
   the one case where the second attempt succeeds.
 - **Client-side routes work.** A path with no matching file serves the `index_file`, so `/site/{ws}/{site}/orders/42` renders the page and the page handles routing.
+- **Use a complete literal API path.** `site_status` validates literal `fetch('/api/v1/...')` paths. It cannot resolve a URL assembled at runtime, such as `fetch('/api/v1' + path)`; the scanner ignores that concatenated base prefix rather than reporting it as a missing route, but the actual path is not validated. Prefer a complete literal for each endpoint, or define a helper whose base is not itself passed to `fetch`.
 - **Publishing needs consent, not a ritual.** "Publish it", "go live", or "give me the link" is
   consent. If the person only asked you to build the app, ask before `publish_site`, even though
   `unpublish_site` reverses it.

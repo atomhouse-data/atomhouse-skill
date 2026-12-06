@@ -85,6 +85,7 @@ Ask `tools/list` whenever you need exact MCP parameter names rather than guessin
 - Publishing needs consent; `publish_site` makes the page public.
 - `atomhouse.ai` only runs in a task, and `/ai` has no JSON mode.
 - App-scoped `query` cannot join two apps; use separate queries, or `query_workspace` as an owner/admin.
+- `create_app`/`create_table` `default` is raw SQL: quote string literals (`"'idea'"`), use a full `CAST(...)` for dates, or omit it and seed the value.
 See [reference/pitfalls.md](reference/pitfalls.md) for the full incident list.
 
 ### Path A — Analysing data that is already here

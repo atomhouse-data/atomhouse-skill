@@ -101,6 +101,28 @@ Then `SELECT * FROM in_stock` works in `/query`, and `GET /tables/in_stock` desc
 - The **tables it reads are recorded** when it is created. That is what lets row and column policies still apply: a caller whose access is restricted on a base table is refused the model, rather than shown rows the policy hid. A view is opaque to the SQL rewriter, so this refusal is the protection.
 - Models are read-only. Writes go to the table, never to the model.
 
+## Column defaults in `create_app` / `create_table`
+
+The `default` field is a **SQL expression inserted into the DDL**, not a JSON value that the
+platform quotes for you. This distinction is the source of the `Binder Error: DEFAULT value cannot
+contain column names` error: a bare `idea` is parsed as a column name.
+
+```json
+{"name": "status", "type": "VARCHAR", "default": "'idea'"}
+```
+
+- **String literal:** put SQL single quotes *inside* the JSON string: `"default": "'idea'"`.
+  Writing `"default": "idea"` produces `DEFAULT idea`, which DuckDB treats as a column.
+- **Current date:** use a complete expression, e.g.
+  `"default": "CAST(strftime(now(), '%Y-%m-%d') AS DATE)"`.
+  `now()` alone is an expression too; it is valid only when the column type accepts its
+  timestamp result. Prefer the explicit cast for a `DATE`.
+- **No default:** omit `default` and include the value in the table's seed `rows`, or send it on
+  insert. This avoids depending on SQL-expression syntax in the tool call.
+
+`default` is not a place for a JSON object, a JSON boolean, or an unquoted string. It is raw SQL,
+so keep it to the documented expressions above.
+
 ## Reading rows: sorting and filtering
 
 The two interfaces name these differently, and both have been guessed wrong:
