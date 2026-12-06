@@ -369,10 +369,34 @@ A normal function request has a **2-second default (5-second max)** timeout and 
 ## Before you build an AI feature
 
 > **Gate — check `workspace.ai_configured` in `bootstrap` before writing any AI page or function:**
-> 1. If `workspace.ai_configured` is `false`, **stop immediately**. Tell the person to open **Workspace settings → AI** (`工作区设置 → AI`), click **`「添加大模型」`** / **Add a model**, and configure a provider and model; the app's AI tab only selects from that list.
+> 1. If `workspace.ai_configured` is `false`, **stop immediately**. Tell the person to open **Workspace settings → AI** (`工作区设置 → AI`), click **`「添加大模型」`** / **Add a model**, and configure a provider and model. This is human-only; there is no MCP tool for workspace connections. The app's AI tab selects from that list.
 > 2. **Never swallow `503` from `/ai` into an empty list:** `503` means no model connection is configured; always surface `error.message` from the response body to the user.
 > 3. **Never pass `max_tokens: 1` to a reasoning model:** reasoning consumes the token budget before emitting text, returning an empty reply. Give it a real token budget.
 > 4. **Set `readonly: true` on read-only agents:** `atomhouse.ai.agent` runs with the caller's permissions; use `readonly: true` so prompt injection in table data cannot trigger writes.
+
+## AI configuration: workspace vs app
+
+**Workspace settings → AI is human-only.** Only the console (owner/admin) can add, edit, delete or test a model connection, change its endpoint, or set its API key. There is deliberately no MCP tool for those operations, and no tool returns a key.
+
+**App AI configuration is available over MCP.** An app owner/admin can call:
+
+```json
+{"name": "get_app_ai_config", "arguments": {"app": "shop"}}
+{"name": "set_app_ai_config", "arguments": {
+  "app": "shop",
+  "provider": "team-model",
+  "model": "fast",
+  "builtin_tools": ["data_query", "data_schema", "file_read"],
+  "agent_max_steps": 8,
+  "external_mcp_enabled": false
+}}
+```
+
+- `get_app_ai_config` also returns `available_providers` (names and model ids only; no keys). Use it to pick a valid `provider`/`model`.
+- `provider` / `model`: choose from the workspace list; `""` clears the app override.
+- `builtin_tools`: allowlist; omit to keep the current policy, `[]` disables all built-ins.
+- `external_mcp_servers`: omit to keep existing servers, `[]` clears them.
+- The app config cannot create a workspace connection or key. If the workspace has none, stop and ask a workspace owner/admin to configure one.
 
 ## Where the model runs
 
@@ -385,7 +409,7 @@ A normal function request has a **2-second default (5-second max)** timeout and 
 |---|---|---|
 | `member cannot perform manage_apps` | Caller is workspace `member`, not `owner`/`admin`. | Switch to an owned workspace or ask an admin to create the app. |
 | `there is no schema` | App-scoped `query` referenced another app's schema or used slug instead of `app_<slug>`. | Query one app at a time and merge in code. |
-| `503` with model connection message | `workspace.ai_configured` is `false`. | Stop and ask the user to configure a model in **Workspace settings → AI** (`工作区设置 → AI`). |
+| `503` with model connection message | `workspace.ai_configured` is `false`. | Stop and ask the user to configure a model in **Workspace settings → AI** (`工作区设置 → AI`). Provider keys are human-only; an app admin can select a model with `set_app_ai_config` over MCP. |
 | `413` / `limit_exceeded` | Upload, row capacity, or payload exceeded limits. | Split uploads/batches; see [Sizes and limits](reference/data.md#sizes-and-limits). |
 | `504` / `timeout` | Workspace connection is busy or SQL exceeded 15s. | Retry after a short pause or aggregate/narrow the query. |
 | `missing x-csrf-token header` | Non-GET browser request omitted the CSRF cookie value. | Read `atomhouse_csrf__<app>` first, then fall back to `atomhouse_csrf`, from `document.cookie`; send it as `x-csrf-token`. |
@@ -408,6 +432,7 @@ Deleting an app, model, role, or site is REST-only — see [Cleaning up](referen
 | `query_workspace` | read-only SQL across every app; workspace owner/admin only |
 | `insert_rows` / `update_rows` / `delete_rows` | insert, update by PK, or delete by PK |
 | `deploy_function` / `test_function` / `list_functions` | deploy and test server-side JS functions |
+| `get_app_ai_config` / `set_app_ai_config` | read or change this app's model selection, built-in tools, external MCP and step limit; workspace connections remain human-only |
 | `create_trigger` / `list_triggers` / `delete_trigger` | schedule or row-change triggers for functions |
 | `assign_app_role` / `list_app_roles` / `set_app_role` | assign roles and configure table/row/column policies (`owner_id = {user_id}`) |
 | `put_object` / `get_object` / `list_objects` / `delete_object` | private object storage per app |

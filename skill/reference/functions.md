@@ -55,6 +55,22 @@ A workspace owner or admin adds connections in **Workspace settings → AI** (`�
 
 **If it is missing, stop.** `bootstrap` reports `ai_configured: false` for that workspace; tell the person to open **`工作区设置 → AI → 添加大模型`** before you build the feature. The first `/ai` call otherwise answers `503`; do not catch that and return an empty result, and do not build a fallback.
 
+After the workspace has a connection, the app chooses one for itself. An app admin can do this in the app's **AI** tab, or an agent can do it over MCP:
+
+```json
+{"name": "set_app_ai_config", "arguments": {
+  "app": "shop",
+  "provider": "team-model",
+  "model": "fast",
+  "builtin_tools": ["data_query", "data_schema", "file_read"],
+  "agent_max_steps": 8
+}}
+```
+
+`get_app_ai_config` reads the current selection and the workspace connections/models it may choose (names and models only; never a key). An omitted field preserves the existing value; `provider: ""` or `model: ""` clears the app override and falls back to the workspace default. `builtin_tools: []` disables every built-in tool; omit it to keep the current allowlist.
+
+**Workspace model connections are human-only.** There is no MCP tool to add, edit, delete, test or read a provider key; that is deliberate. Tell the person to use **Workspace settings → AI**. An app agent may select from the list, but must not ask for or invent a key.
+
 **No JSON mode.** `/ai` returns text plus usage, not a schema-constrained object. If you ask for
 JSON, validate it in code, retry once with the validation error, and keep the raw text. Do not
 write parsed values into a table without the person's explicit confirmation.
