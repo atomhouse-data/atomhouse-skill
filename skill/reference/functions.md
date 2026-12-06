@@ -19,7 +19,7 @@ export default function (req) {
 
 | Action | REST | MCP tool |
 |---|---|---|
-| Deploy or edit | `POST /api/v1/workspaces/{ws}/apps/{app}/functions` | `deploy_function` |
+| Deploy or edit | `POST /api/v1/workspaces/{ws}/apps/{app}/functions` | `deploy_function` (`ai_tool: true` for an AI trigger) |
 | Test without deploying | `POST …/functions/{name}/test` | `test_function` |
 | List | `GET …/functions` | `list_functions` |
 | Call | `POST …/fn/{name}` | — (REST only) |
