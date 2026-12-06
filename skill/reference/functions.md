@@ -54,6 +54,31 @@ Editing an existing function's type is also available through `PATCH …/functio
 
 **One narrow exception, and it is the only one:** `atomhouse.ai` reaches *the model endpoint this workspace configured*, with the workspace's key, as the caller. There is no `fetch` beside it. If a workspace has no connection, the call throws a message saying so.
 
+### Tasks: progress events and write visibility
+
+A task is asynchronous:
+
+```text
+POST /workspaces/{ws}/apps/{app}/functions/{name}/tasks   → {task_id, poll}
+GET  /workspaces/{ws}/tasks/{id}                          → status + progress.events[]
+GET  /workspaces/{ws}/tasks/{id}/events?since=N           → incremental events
+```
+
+`progress.events[]` is the last 50 events (`seq`, `at_ms`, `kind`, `label`, `ok`, payload). The
+`/events` route is an incremental poll: pass the last `seq` you saw; it returns only newer events.
+An agent loop emits a `tool` event after each tool call, plus `phase` events for `started` and
+`done`/`failed`.
+
+**Write visibility:** `atomhouse.insert`, `update` and `delete` commit before the host call
+returns. Later calls in the same task can read them, and other requests normally see them
+immediately (this is the current DuckDB autocommit behavior). Do not rely on an implicit
+transaction across multiple calls.
+
+`atomhouse.flush()` is the explicit synchronization point. Today writes are already committed, so
+it is a stable no-op; if task-level batching is introduced, it will mean “make the preceding task
+writes visible”. Use it when the code intends to promise visibility, rather than relying on an
+undocumented side effect.
+
 ### Calling a model
 
 > **`atomhouse.ai` only works inside a task.** A normal function request has a 2-second budget
