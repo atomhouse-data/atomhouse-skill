@@ -85,6 +85,7 @@ Ask `tools/list` whenever you need exact MCP parameter names rather than guessin
 - Publishing needs consent; `publish_site` makes the page public.
 - `atomhouse.ai` only runs in a task, and `/ai` has no JSON mode.
 - App-scoped `query` cannot join two apps; use separate queries, or `query_workspace` as an owner/admin.
+- Workspace model connections are human-only in **Workspace settings → AI**; an app can choose an existing connection/model with `set_app_ai_config` over MCP.
 - `create_app`/`create_table` `default` is raw SQL: quote string literals (`"'idea'"`), use a full `CAST(...)` for dates, or omit it and seed the value.
 See [reference/pitfalls.md](reference/pitfalls.md) for the full incident list.
 
@@ -400,7 +401,7 @@ A normal function request has a **2-second default (5-second max)** timeout and 
 
 ## Where the model runs
 
-- **User is waiting on the page, one question at a time, nothing written to tables** → call `POST /api/v1/workspaces/{ws}/apps/{app}/ai` from the page (uses the workspace default model; returns text + usage, no JSON schema mode — validate JSON in code).
+- **User is waiting on the page, one question at a time, nothing written to tables** → call `POST /api/v1/workspaces/{ws}/apps/{app}/ai` from the page (uses the app's selected model, or the workspace default when the app has no override; returns text + usage, no JSON schema mode — validate JSON in code).
 - **Result is written to a table, triggered on row changes, or batched** → call `atomhouse.ai.chat` or `atomhouse.ai.agent` inside a function **task** (see [reference/functions.md#calling-a-model](reference/functions.md#calling-a-model)).
 
 ## Known errors and next steps

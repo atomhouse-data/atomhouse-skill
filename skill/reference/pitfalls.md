@@ -56,7 +56,7 @@ and the ten-minute deadline.
 ## The model is treated as configured when it is not
 
 If `workspace.ai_configured` is false, `/ai` answers `503`. Tell the person to open any app's
-**Workspace settings → AI** → **Add a model**. That connection is human-only; app configuration may be changed with `set_app_ai_config` over MCP. Do not swallow the `503` into an empty result.
+**Workspace settings → AI** → **Add a model**. That connection is human-only; app configuration may be changed with `set_app_ai_config` over MCP. The app AI usage card is app-scoped, not the account total. Do not swallow the `503` into an empty result.
 
 ## The model is called outside a task
 

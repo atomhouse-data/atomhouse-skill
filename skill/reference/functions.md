@@ -71,6 +71,10 @@ After the workspace has a connection, the app chooses one for itself. An app adm
 
 **Workspace model connections are human-only.** There is no MCP tool to add, edit, delete, test or read a provider key; that is deliberate. Tell the person to use **Workspace settings → AI**. An app agent may select from the list, but must not ask for or invent a key.
 
+The app AI page's usage card is **app-scoped**: it shows this app's tokens and calls, not the workspace or account total. The account quota remains on the workspace usage endpoint. `get_app_ai_config` never returns a key; it does return connection names and model ids so an agent can choose a valid pair.
+
+An omitted field in `set_app_ai_config` preserves the existing value. `external_mcp_enabled` and `external_mcp_servers` are optional for that reason; send `external_mcp_servers: []` to clear them. Up to three external MCP servers are allowed, and a blank token on an existing URL keeps the stored token.
+
 **No JSON mode.** `/ai` returns text plus usage, not a schema-constrained object. If you ask for
 JSON, validate it in code, retry once with the validation error, and keep the raw text. Do not
 write parsed values into a table without the person's explicit confirmation.
