@@ -51,7 +51,7 @@ export default function (req) {
 > names the task endpoint. A page waiting for the answer should use
 > `POST /workspaces/{ws}/apps/{app}/ai` instead.
 
-A workspace owner adds connections in **Workspace settings → AI** (`工作区设置 → AI`) by clicking **`「添加大模型」`** / **Add a model**: name, protocol (`openai` or `anthropic`), endpoint, key, and the models it may use. The list is workspace-wide, and the key is encrypted and never shown again. Each app then chooses one connection/model and its own tools in the app's **AI** tab.
+A workspace owner or admin adds connections in **Workspace settings → AI** (`工作区设置 → AI`) by clicking **`「添加大模型」`** / **Add a model**: name, protocol (`openai` or `anthropic`), endpoint, key, and the models it may use. The list is workspace-wide, and the key is encrypted and never shown again. Each app then chooses one connection/model and its own tools in the app's **AI** tab.
 
 **If it is missing, stop.** `bootstrap` reports `ai_configured: false` for that workspace; tell the person to open **`工作区设置 → AI → 添加大模型`** before you build the feature. The first `/ai` call otherwise answers `503`; do not catch that and return an empty result, and do not build a fallback.
 
