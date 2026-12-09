@@ -59,6 +59,25 @@ site_status       { "workspace": "acme", "app": "shop" }
 A request is evaluated as **whoever is signed in** — their grants, their row filters — so a shared
 link shows a signed-in visitor nothing they could not already see.
 
+## Preview releases & rollback
+
+By default, `upload_site_file` and `deploy_function` update **live** immediately. When an app is already in production and you want to iterate on its site pages and JS functions together without affecting live visitors:
+
+1. **Create a draft release** from current live:
+   - MCP: `create_release { "app": "shop", "note": "checkout v2" }`
+   - REST: `POST /api/v1/workspaces/{ws}/apps/{app}/releases`
+   - On first use, the server automatically snapshots current live as `v1` so you can always roll back.
+2. **Stage changes into the draft** by passing `"release": "draft"` (or the release ID):
+   - MCP: `upload_site_file { ..., "release": "draft" }`, `deploy_function { ..., "release": "draft" }`, `list_functions { "app": "shop", "release": "draft" }`
+   - REST: append `?release=draft` to site file upload/list/delete and function put/get/list/delete.
+3. **Preview with live data** (Owner/Admin only):
+   - Open `{site_url}?__preview={release_id}` (or `?__preview=draft`) in a browser. The server sets an `ah_preview_{app_id}` cookie, serves the draft site with a floating preview banner, and routes `/fn/{name}` calls with that cookie (or `X-AtomHouse-Release: {release_id}` header) to the draft functions. Tables, AI config, and permissions are shared with live; scheduled/table triggers always run `live` only.
+   - Regular visitors and non-admin callers ignore `?__preview` and always see `live`. Exit preview with `{site_url}?__preview=exit`.
+4. **Publish or discard**:
+   - Promote draft to live: `promote_release { "app": "shop", "release": "draft" }` (`POST …/releases/{id}/promote`).
+   - Discard draft without touching live: `discard_release { "app": "shop", "release": "draft" }` (`DELETE …/releases/{id}`).
+   - Roll back to any recent archived version (up to 10 kept): `promote_release { "app": "shop", "release": "<archived_id>" }`.
+
 ## Writing from a published page
 
 A published site reads with the visitor's cookie, but every **write** also needs a CSRF header.

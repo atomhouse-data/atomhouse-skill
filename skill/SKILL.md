@@ -121,7 +121,7 @@ Pure MCP, no new app and no page:
      body: JSON.stringify({ values: { owner_id: myId, amount: 5 } }),
    })
    ```
-5. **Write the frontend (plain HTML/JS calling REST)** — fetch `GET https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}/rest.md` first for the app's exact endpoints and CSRF helper, and read [reference/publishing.md](reference/publishing.md).
+5. **Write the frontend (plain HTML/JS calling REST)** — fetch `GET https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}/rest.md` first for the app's exact endpoints and CSRF helper, and read [reference/publishing.md](reference/publishing.md). When updating a live app without disturbing visitors, use `create_release` → `"release": "draft"` on `upload_site_file` / `deploy_function` → preview via `?__preview=draft` → `promote_release` ([preview releases](reference/publishing.md#preview-releases--rollback)).
    > **Gate — three silent frontend failures (no `4xx` in console until a user hits them):**
    > - **White screen for signed-in users without an app role:** every new workspace member has `capability: null` until granted a role. Call `GET /api/v1/workspaces/{ws}/apps/{app}/access` **first**; it returns HTTP `200` with `capability: null` (not `403`), so `if (!r.ok)` misses it.
    > - **Reads work, writes return `403`:** calling an absolute `https://…/api/v1/…` drops the session cookie across origins. Always call `/api/v1/…` as a relative path with `credentials: 'include'` and the `x-csrf-token` header on writes.
