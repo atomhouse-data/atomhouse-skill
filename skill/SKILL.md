@@ -99,7 +99,7 @@ Ask `tools/list` whenever you need exact MCP parameter names rather than guessin
 
 **High-cost mistakes to check before you finish:**
 - `member` sees every table until you narrow it; do that in the same session that creates the app.
-- The owner column must be `me.user.id`; `me.id` writes `undefined` and hides the row.
+- The owner column must be `me.user.id` — not `me.id` (which writes `undefined`), not the email, not the atom id.
 - Never put `machine_credential` in a page; a page uses the visitor's cookie.
 - Use relative `/api/v1/...` calls and send `x-csrf-token` on every non-GET request.
 - A signed-in visitor with no App Role gets `capability: null`, not `403`; show the ask-for-access state.

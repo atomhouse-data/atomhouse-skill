@@ -86,18 +86,20 @@ list_app_roles   { app }
 
   | Placeholder | Resolves to |
   |---|---|
-  | `{user_id}` | the caller's account id — **prefer this** |
-  | `{email}` | the caller's address |
+  | `{user_id}` | the caller's account id — **key rows on this** |
+  | `{email}` | the caller's address — for display, not for ownership |
   | `{role}` | the caller's role **identifier** in this app (the slug, not the human-readable label) |
   | `{workspace}` | the workspace slug |
 
   `{role}` is the identifier, never the label: a filter compares stored data, and a translated
   label would change with the reader's language — two readers of the same row would disagree about
   what it says. Use it to make a row visible to one role only: `audience = {role}`.
-- **Use `{user_id}`, not `{email}`.** The id is the account's permanent identity; an address can
-  be changed or reassigned, and a stored email in an owning column would then point at a different
-  person. Filter on an id column — `owner_id`, `borrower_id` — and store the caller's id there.
-  `{email}` still works, and is easier to read in a table you are inspecting by hand.
+- **Key rows on `{user_id}` and nothing else.** The account id is the only identity that is both
+  permanent and unique: an address can be changed or handed to somebody else, a phone number is
+  reassigned by the carrier, and the atom id is a display handle rather than a key. Store the
+  caller's `user_id` in an id column — `owner_id`, `borrower_id` — and filter on that column.
+  `{email}` is substituted too, but an owning column of addresses makes the row follow the
+  address, which is how somebody ends up reading another person's data after a rename.
 - **Write needs read.** A role that may change a table must be able to see it.
 - **One role serves everybody with their own rows.** The placeholders are per caller, so a single
   role using `owner_id = {user_id}` gives each holder their own slice. Do not create a role per
