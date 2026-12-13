@@ -49,8 +49,8 @@ site_status       { "workspace": "acme", "app": "shop" }
   Halving the content is the fix; retrying the same payload is not. One retry is worth making
   only for a connection that dropped mid-request, which looks the same from the client and is
   the one case where the second attempt succeeds.
-- **Client-side routes work.** A path with no matching file serves the `index_file`, so `/site/{ws}/{site}/orders/42` renders the page and the page handles routing.
 - **Use a complete literal API path.** `site_status` validates literal `fetch('/api/v1/...')` paths. It cannot resolve a URL assembled at runtime, such as `fetch('/api/v1' + path)`; the scanner ignores that concatenated base prefix rather than reporting it as a missing route, but the actual path is not validated. Prefer a complete literal for each endpoint, or define a helper whose base is not itself passed to `fetch`.
+- **Client-side routes work.** A path with no matching file serves the `index_file`, so `/site/{ws}/{site}/orders/42` renders the page and the page handles routing.
 - **Site arguments are consistent.** `publish_site` accepts `site` (and `slug` as an alias); if both are present they must name the same site. `upload_site_file`, `site_status`, `unpublish_site` and `delete_site_file` use `site`. When an app has several sites and `site` is omitted, the error includes `details.sites` with each `{slug, title, is_default}`, so you do not need another `site_status` call to choose. The first site is the default, and `site_status` marks it (`is_default`) and returns `default_site`.
 - **Publishing needs consent, not a ritual.** "Publish it", "go live", or "give me the link" is
   consent. If the person only asked you to build the app, ask before `publish_site`, even though
@@ -58,25 +58,6 @@ site_status       { "workspace": "acme", "app": "shop" }
 
 A request is evaluated as **whoever is signed in** — their grants, their row filters — so a shared
 link shows a signed-in visitor nothing they could not already see.
-
-## Preview releases & rollback
-
-By default, `upload_site_file` and `deploy_function` update **live** immediately. When an app is already in production and you want to iterate on its site pages and JS functions together without affecting live visitors:
-
-1. **Create a draft release** from current live:
-   - MCP: `create_release { "app": "shop", "note": "checkout v2" }`
-   - REST: `POST /api/v1/workspaces/{ws}/apps/{app}/releases`
-   - On first use, the server automatically snapshots current live as `v1` so you can always roll back.
-2. **Stage changes into the draft** by passing `"release": "draft"` (or the release ID):
-   - MCP: `upload_site_file { ..., "release": "draft" }`, `deploy_function { ..., "release": "draft" }`, `list_functions { "app": "shop", "release": "draft" }`
-   - REST: append `?release=draft` to site file upload/list/delete and function put/get/list/delete.
-3. **Preview with live data** (Owner/Admin only):
-   - Open `{site_url}?__preview={release_id}` (or `?__preview=draft`) in a browser. The server sets an `ah_preview_{app_id}` cookie, serves the draft site with a floating preview banner, and routes `/fn/{name}` calls with that cookie (or `X-AtomHouse-Release: {release_id}` header) to the draft functions. Tables, AI config, and permissions are shared with live; scheduled/table triggers always run `live` only.
-   - Regular visitors and non-admin callers ignore `?__preview` and always see `live`. Exit preview with `{site_url}?__preview=exit`.
-4. **Publish or discard**:
-   - Promote draft to live: `promote_release { "app": "shop", "release": "draft" }` (`POST …/releases/{id}/promote`).
-   - Discard draft without touching live: `discard_release { "app": "shop", "release": "draft" }` (`DELETE …/releases/{id}`).
-   - Roll back to any recent archived version (up to 10 kept): `promote_release { "app": "shop", "release": "<archived_id>" }`.
 
 ## Writing from a published page
 
@@ -177,3 +158,22 @@ A published page is public; the API behind it is not. With no session cookie:
 Design for this deliberately: a landing page that shows anonymous content and asks for sign-in on
 the data routes is the shape that works. A page that assumes a cookie will be silently empty for
 every visitor who has not signed in.
+
+## Preview releases & rollback
+
+By default, `upload_site_file` and `deploy_function` update **live** immediately. When an app is already in production and you want to iterate on its site pages and JS functions together without affecting live visitors:
+
+1. **Create a draft release** from current live:
+   - MCP: `create_release { "app": "shop", "note": "checkout v2" }`
+   - REST: `POST /api/v1/workspaces/{ws}/apps/{app}/releases`
+   - On first use, the server automatically snapshots current live as `v1` so you can always roll back.
+2. **Stage changes into the draft** by passing `"release": "draft"` (or the release ID):
+   - MCP: `upload_site_file { ..., "release": "draft" }`, `deploy_function { ..., "release": "draft" }`, `list_functions { "app": "shop", "release": "draft" }`
+   - REST: append `?release=draft` to site file upload/list/delete and function put/get/list/delete.
+3. **Preview with live data** (Owner/Admin only):
+   - Open `{site_url}?__preview={release_id}` (or `?__preview=draft`) in a browser. The server sets an `ah_preview_{app_id}` cookie, serves the draft site with a floating preview banner, and routes `/fn/{name}` calls with that cookie (or `X-AtomHouse-Release: {release_id}` header) to the draft functions. Tables, AI config, and permissions are shared with live; scheduled/table triggers always run `live` only.
+   - Regular visitors and non-admin callers ignore `?__preview` and always see `live`. Exit preview with `{site_url}?__preview=exit`.
+4. **Publish or discard**:
+   - Promote draft to live: `promote_release { "app": "shop", "release": "draft" }` (`POST …/releases/{id}/promote`).
+   - Discard draft without touching live: `discard_release { "app": "shop", "release": "draft" }` (`DELETE …/releases/{id}`).
+   - Roll back to any recent archived version (up to 10 kept): `promote_release { "app": "shop", "release": "<archived_id>" }`.

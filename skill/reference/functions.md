@@ -24,6 +24,8 @@ export default function (req) {
 | List | `GET …/functions` | `list_functions` |
 | Call | `POST …/fn/{name}` | — (REST only) |
 
+To stage function changes alongside site changes without affecting live callers, create a preview release (`create_release`), pass `release: "draft"` to `deploy_function` / `list_functions` (or `?release=draft` in REST), and pass `X-AtomHouse-Release: <id>` when calling `/fn/{name}` — see [reference/publishing.md#preview-releases--rollback](../publishing.md#preview-releases--rollback).
+
 ### Function type: AI trigger
 
 A function has a type: **API** or **AI trigger**. Only AI-trigger functions are shown in the app's AI configuration and exposed to the app agent. Set it when creating/updating:
@@ -33,31 +35,6 @@ A function has a type: **API** or **AI trigger**. Only AI-trigger functions are 
 ```
 
 Editing an existing function's type is also available through `PATCH …/functions/{name}/ai-tool` and MCP `set_function_tool`. An API-only function is not listed in the AI tab. The app AI page shows the AI-trigger function's model-facing description and optional JSON Schema; those are editable there.
-
-### Tasks: progress events and write visibility
-
-A task is asynchronous:
-
-```text
-POST /workspaces/{ws}/apps/{app}/functions/{name}/tasks   → {task_id, poll}
-GET  /workspaces/{ws}/tasks/{id}                          → status + progress.events[]
-GET  /workspaces/{ws}/tasks/{id}/events?since=N           → incremental events
-```
-
-`progress.events[]` is the last 50 events (`seq`, `at_ms`, `kind`, `label`, `ok`, payload). The
-`/events` route is an incremental poll: pass the last `seq` you saw; it returns only newer events.
-An agent loop emits a `tool` event after each tool call, plus `phase` events for `started` and
-`done`/`failed`. Use these to show progress while a task runs instead of a spinner with no signal.
-
-**Write visibility:** `atomhouse.insert`, `update` and `delete` commit before the host call
-returns. Later calls in the same task can read them, and other requests normally see them
-immediately (this is the current DuckDB autocommit behavior). Do not rely on an implicit
-transaction across multiple calls.
-
-`atomhouse.flush()` is the explicit synchronization point. Today writes are already committed, so
-it is a stable no-op; if task-level batching is introduced, it will mean “make the preceding task
-writes visible”. Use it when the code intends to promise visibility, rather than relying on an
-undocumented side effect.
 
 ### What JS can do
 

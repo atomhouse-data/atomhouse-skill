@@ -1,24 +1,28 @@
 ---
 name: atomhouse
-version: 0.5.4
+version: 0.5.5
 description: "Build a working web app on atomhouse, a self-hosted data platform: create an app, design tables, query them with DuckDB SQL, add JS functions and scheduled or row-change triggers, store objects, publish a static site, and scope rows and columns per user. Configure the built-in AI agent with a workspace model, built-in tools, AI-trigger functions, external MCP servers (static token or OAuth), and per-app tool allowlists. Use when the user mentions atomhouse, or asks for a website, backend, form app or admin panel *with accounts and a database*, an AI agent or MCP-backed app, or wants to create tables, query data, configure an agent or publish a page on this platform. Not for a static page with no data behind it."
 triggers: ["atomhouse", "build a web app with accounts and a database", "create tables and query data", "build a form app or admin panel", "configure a built-in AI agent or MCP tools", "publish a static site"]
 ---
 
 # atomhouse
 
-**Version check.** Pass the `version` from this file's frontmatter as `skill_version` on the first `bootstrap`. The response includes the current `skill_version`; a newer one adds `skill_update` with `optional: true` — a recommendation, never a refusal.
+> **Version check.** Pass the `version` from this file's frontmatter as `skill_version` on the
+> first `bootstrap`. The response includes the current `skill_version`; a newer one adds
+> `skill_update` with `optional: true` — a recommendation, never a refusal.
 
 > First time here? **Read [INSTALL.md](INSTALL.md) first** — it is shorter than
 > this file and gets you connected.
 
 > **Reference files:** links such as `reference/functions.md` are relative to the directory
-> containing this `SKILL.md`, not the workspace cwd. If your runtime injected only `SKILL.md`, read
-> them from the installed skill directory by absolute path; the index is `reference/README.md`.
+> containing this `SKILL.md`, not the workspace cwd. If your runtime injected only `SKILL.md`,
+> read them from the installed skill directory by absolute path; the index is
+> `reference/README.md`.
 
 ## Credential
 
-Every call needs `Authorization: Bearer <token>`. Never send browser cookies or `x-csrf-token` from an agent script. Probe what you already have first:
+Every call needs `Authorization: Bearer <token>`. Never send browser cookies or `x-csrf-token`
+from an agent script. Probe what you already have first:
 
 ```bash
 curl -s https://atomhouse.cn/api/v1/auth/me -H "Authorization: Bearer $ATOMHOUSE_TOKEN"
@@ -28,18 +32,26 @@ curl -s https://atomhouse.cn/api/v1/auth/me -H "Authorization: Bearer $ATOMHOUSE
 
 If the probe hangs or returns non-JSON, check `https://atomhouse.cn/healthz` first.
 
-**Storage:** use the OS keychain, credential manager, or agent vault when available. Only if none exists and the person agrees, fall back to `~/.config/atomhouse/credentials/<account>.token` (`chmod 600`) or `$ATOMHOUSE_TOKEN`. **One token per account** (it reaches every workspace that account belongs to). Never store a token beside this document, in a repo, or in the conversation.
+**Storage:** use the OS keychain, credential manager, or agent vault when available. Only if none
+exists and the person agrees, fall back to `~/.config/atomhouse/credentials/<account>.token`
+(`chmod 600`) or `$ATOMHOUSE_TOKEN`. **One token per account** (it reaches every workspace that
+account belongs to). Never store a token beside this document, in a repo, or in the conversation.
 
 ### If the probe answers 401 (Device flow)
 
-> **Gate — never ask for a password, and never run `open_command` silently:** on a server, container, or headless session `open_command` opens nothing and the poll hangs until the 10-minute code expires. Always print `verification_uri_complete` on its own line as a bare link **first**, plus `user_code` and the 10-minute deadline, before trying `open_command` or polling. Do not drive Google OAuth (it ends in a browser cookie, not a token; see [reference/access.md](reference/access.md#sign-in-methods-on-this-instance)).
+> **Gate — never ask for a password, and never run `open_command` silently:** on a server,
+> container, or headless session `open_command` opens nothing and the poll hangs until the code
+> expires. Always print `verification_uri_complete` on its own line as a bare link **first**, plus
+> `user_code` and the deadline, before trying `open_command` or polling. Do not drive Google OAuth
+> (it ends in a browser cookie, not a token; see
+> [reference/auth.md](reference/auth.md#other-sign-in-methods)).
 
 ```bash
 # 1. ask for a device code
 curl -s -X POST https://atomhouse.cn/api/v1/auth/device \
   -H 'content-type: application/json' \
   -d '{"client_name":"<your name>"}'
-# -> device_code, user_code, verification_uri_complete, open_command, expires_in: 600
+# -> device_code, user_code, verification_uri_complete, open_command, expires_in
 
 # 2. Show verification_uri_complete on its own line as a bare link, plus user_code.
 
@@ -50,11 +62,13 @@ curl -s -X POST https://atomhouse.cn/api/v1/auth/device/token \
 # -> {"status":"approved","access_token":"atomhouse_sess_..."}
 ```
 
-After approval, call `GET /auth/me` once on the new token and state `user.email` out loud — browser approval signs in whichever account was active in that browser.
+After approval, call `GET /auth/me` once on the new token and state `user.email` out loud — browser
+approval signs in whichever account was active in that browser.
 
 ### Ending a token
 
-Replacing a token file does not revoke the session. Call `POST /auth/logout` with the old bearer token (`200` revoked, `401` already dead) **and** delete the token file.
+Replacing a token file does not revoke the session. Call `POST /auth/logout` with the old bearer
+token (`200` revoked, `401` already dead) **and** delete the token file.
 
 ## Getting the caller's identity and workspace
 
@@ -63,12 +77,16 @@ Endpoint: https://atomhouse.cn/api/v1/mcp
 Header:   Authorization: Bearer <token>
 ```
 
-- **Call `bootstrap` with no arguments first**, then pass `workspace` on every later tool call (omitting it falls back to the user's default workspace).
-- **Never count "your apps" from an unscoped `bootstrap`:** without `workspace`, the app list is a union across workspaces and does not say which workspace each slug belongs to. Pass `workspace` per workspace to count.
-- **`bootstrap` does not report whether an app is published:** call `site_status` per app to check what is live.
+- **Call `bootstrap` with no arguments first**, then pass `workspace` on every later tool call
+  (omitting it falls back to the user's default workspace).
+- **Never count "your apps" from an unscoped `bootstrap`:** without `workspace`, the app list is a
+  union across workspaces and does not say which workspace each slug belongs to. Pass `workspace`
+  per workspace to count.
+- **`bootstrap` does not report whether an app is published:** call `site_status` per app to check
+  what is live.
 
 ## Start here
-
+**Version check.** Pass the `version` from this file's frontmatter as `skill_version` on the first `bootstrap`. The response includes the current `skill_version`; a newer one adds `skill_update` with `optional: true` — a recommendation, never a refusal.
 **Before you build, check these five gates from `bootstrap`:**
 
 1. **Workspace role:** `workspace.role` must be `owner` or `admin` to call `create_app`; a `member` gets `403` and must ask an admin or call `request_app_access`.
@@ -90,7 +108,7 @@ Ask `tools/list` whenever you need exact MCP parameter names rather than guessin
 - `atomhouse.ai` only runs in a task, and `/ai` has no JSON mode.
 - App-scoped `query` cannot join two apps; use separate queries, or `query_workspace` as an owner/admin.
 - Workspace model connections are human-only in **Workspace settings → AI**; an app can choose an existing connection/model with `set_app_ai_config` over MCP.
-- `create_app`/`create_table` `default` is raw SQL: quote string literals (`"'idea'"`), use a full `CAST(...)` for dates, or omit it and seed the value.
+- `create_app`/`create_table` `default` is raw SQL: quote string literals (`"'idea'"`), use a full `CAST(...)` for dates, or omit it and seed the value. Use `"unique": true` on a column or `"unique_keys": [["col1", "col2"]]` on the table to prevent duplicates.
 See [reference/pitfalls.md](reference/pitfalls.md) for the full incident list.
 
 ### Path A — Analysing data that is already here
@@ -141,158 +159,6 @@ Pure MCP, no new app and no page:
    ```
    https://your-instance/site/<workspace>/<site>/
    ```
-
-### MCP from JavaScript
-
-When you can run Node, use the client shipped in `atomhouse-skill` instead of hand-writing JSON-RPC:
-
-```js
-import { AtomHouseMcp } from './mcp/index.js'  // installed next to this skill
-// or, when the npm package is a dependency: from 'atomhouse-skill'
-
-const client = new AtomHouseMcp({
-  token: process.env.ATOMHOUSE_TOKEN,
-  workspace: 'acme',
-})
-
-const account = await client.bootstrap()
-const tables = await client.callStructured('list_tables', { app: 'shop' })
-```
-
-`client.tools()` lists schemas; `client.call(name, args)` returns the MCP result;
-`client.callStructured(name, args)` returns `structuredContent`. `McpError` is a protocol/transport
-failure, `McpToolError` is a tool saying `isError: true`. The workspace is injected into tool
-arguments unless you set it yourself; `bootstrap` stays account-level.
-
-Every MCP call publishes its own arguments — ask `tools/list` rather than guessing. This document is what a schema cannot tell you: what the platform does, and the order to do it in.
-
-Three kinds of work, and they take different paths:
-
-**Building an app.** Seven steps, and step 2 does most of the work:
-
-1. **`bootstrap`** — takes no arguments. Returns your role, every workspace you can reach, and
-   what is in the one you are in. Then pass `workspace` on every other tool; if you leave it out,
-   the call goes to your **default workspace** — but when the user has named one, name it.
-2. **`create_app`** — in **one call**: the schema, its tables with columns and primary keys, and
-   any seed rows. Nothing is left half-configured.
-
-   **Answer this before it, because it decides what this call needs:** *does anything have to
-   happen while nobody is looking?* A nightly summary, fields extracted from every new photo, a
-   total recomputed when a row changes — yes means a function with a trigger, and a trigger needs
-   `machine_credential`. Everything else is REST from the page and needs no credential at all.
-   See [Functions: what they are for](#functions-what-they-are-for).
-
-   The wrong question is "can the endpoints express this?" — you will always believe they can,
-   and what costs later is computing something once, offline, that the next row will need again.
-
-   **Add `machine_credential` only when something server-side will hold it** — a scheduled
-   function, a trigger, a backend of the app's own. A page that visitors sign into does not need
-   one and must not get one: the secret is shown once, it never expires, and committing it into
-   HTML hands every visitor the app's whole database, which is the third trap above. Static page,
-   no server-side consumer: leave the argument out. See
-   [the app's own identity](reference/access.md#the-apps-own-identity).
-3. **Shape it** — `insert_rows` for data, `create_model` to save a query as a view,
-   `set_app_role` for who sees which tables and rows.
-
-   **Before anyone can be approved, narrow `member`.** This is the one mistake that produces an
-   app which works perfectly in testing and leaks the whole database in use. Every new app's
-   `member` role can read **and write every table**, and the access-request flow puts every
-   approved visitor into exactly that role. So an app with per-user rows that leaves `member` at
-   its default grants each approved friend the entire database — including rows belonging to
-   everybody else.
-
-   If the app has an `owner_id`-style column, send the `set_app_role` call for `member` in the same
-   session that creates the app, before you tell anyone it is ready:
-
-   ```
-   set_app_role { app, name: "member", tables: [
-       { table: "books", can_read: true,  can_write: false },
-       { table: "loans", can_read: true,  can_write: true, read_filter: "owner_id = {user_id}" } ] }
-   ```
-
-   Narrowing `member` is allowed and expected; only `admin` is fixed. If nobody will ever be
-   approved through the public page, this does not apply — but "nobody" is not something to assume
-   about an app with a sign-in form.
-
-   **`create_app` puts you in the app's own `admin` role**, and that role lists every table — so
-   you can open the app you just built. Two things you cannot do to it, and should not try:
-   `set_app_role` on `admin` is refused (it cannot be narrowed, or an app could lose the only role
-   that administers it), and there is no `PATCH /roles/{id}` (`405`). To change who may do what,
-   create a second role and assign people to it.
-
-   If a built-in `admin` ever does not list a table — an app made before roles named their tables —
-   the table endpoints answer `403` on a role you hold. The recovery is one call, not a workaround:
-
-   ```
-   set_app_role    { app, name: "owner", tables: [{ table: "<the table>", can_read: true, can_write: true }] }
-   assign_app_role { app, email: "<your own>", role: "owner" }
-   ```
-
-   Opening the app repairs the `admin` list, so this is a bridge, not a permanent second role.
-
-4. **Give every "mine" column an id, not an email.** Any table where a row belongs to somebody —
-   `owner_id`, `borrower_id`, `author_id` — stores the caller's **user id**, and the role's filter
-   compares `owner_id = {user_id}`. Do not model ownership as an email address. Two reasons, both
-   about the future rather than today: an address can be changed or handed to somebody else, and a
-   column full of addresses keeps pointing at the old person when it is. An id cannot move.
-
-   **Nothing writes that column for you.** The platform does not know which column means "owner",
-   so an insert that leaves it out stores NULL and the row belongs to nobody — it will not appear
-   in anybody's filtered list, including the person who just created it. The frontend must send the
-   value, and it reads it from `GET /auth/me` once at start-up:
-
-   ```js
-   const me = await api('/auth/me')                  // -> { user: { id }, default_workspace }
-   const myId = me.user.id                           // NOT me.id — the id is nested
-   await api(`/tables/loans/rows`, { method: 'POST',
-     body: JSON.stringify({ values: { owner_id: myId, amount: 5 } }) })
-   ```
-
-   The role filter is the other half, and it is written differently: `read_filter` says
-   `owner_id = {user_id}` — the placeholder, never a resolved id. The filter is stored once and
-   runs for every holder of the role, so a literal id there would show one person's rows to
-   everybody.
-
-   You do not need a `users` table for any of this.
-
-5. **Write the frontend** — plain HTML/JS calling REST. Before you start, fetch
-   `https://atomhouse.cn/api/v1/workspaces/{ws}/apps/{app}/rest.md` — one app's endpoints, its sign-in flow,
-   the CSRF header, and the one mistake that breaks writes on this platform. That document is for
-   you to read — the page needs the API, not a markdown file.
-6. **Publish when they asked for it.** "Publish", "go live", or "give me the link" is explicit
-   consent; a request to "build an app" alone is not. If consent was not explicit, say what will
-   be public and ask before `publish_site`.
-7. **Publish it** — `publish_site` with a slug and title, then `upload_site_file` for each file,
-   then `site_status` for the URL. It is reversible with `unpublish_site`, so asking when consent
-   was not explicit costs one message rather than a decision nobody can undo.
-
-   **End the reply with the URL on its own line, as a bare link.** Not in a sentence, not
-   summarised as "your site is published": the address is the thing the person is going to
-   click, and the one piece of this work they cannot reconstruct without asking you again.
-   `site_status` returns it; `publish_site` returns it too, so a reload of the file list is not
-   needed to find it. Plain text, on its own line:
-
-   ```
-   https://your-instance/site/<workspace>/<site>/
-   ```
-
-   **Before you hand over the link, ask `site_status`.** It returns a `checks` block per site:
-   files the page references that you never uploaded, and `fetch()` paths this instance does not
-   serve. You cannot render the page, and you do not have to — the two failures that actually
-   happen are both visible in the bytes.
-
-   ```json
-   "checks": [{ "site": "shop", "ok": false,
-                "missing_files": [{ "reference": "img/bg.png", "source": "style.css" }],
-                "invalid_api_calls": [{ "reference": "/api/v1/requests" }] }]
-   ```
-
-   An `invalid_api_calls` entry usually means a URL was assembled without its workspace and app
-   prefix. Fix it and upload again; do not send the person a link to a page that will come back
-   empty.
-
-   Anything you write after the link is described in a sentence — so write nothing after it.
-
 
 ## How you get an app
 

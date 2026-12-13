@@ -14,9 +14,8 @@ downstream fails.
 
 **One entry per account, and nothing else.** A name like `<account>.token` keeps two *accounts*
 apart; a `.bak` beside it makes the choice ambiguous, and whatever scans the store picks silently.
-More than one entry and no stated account: ask.
-
-During the device flow, put `verification_uri_complete` on its own line as a bare link, never inside a sentence and never as `open_command`.
+More than one entry and no stated account: ask. During the device flow, put
+`verification_uri_complete` on its own line as a bare link, never inside a sentence and never as `open_command`.
 
 ## Which service?
 
@@ -31,6 +30,7 @@ npx atomhouse-skill login --base-url https://atomhouse.cloud
 After `add`, run `login` once: it prints a browser link and a short code, waits for
 the person to approve it, and stores the token with mode 600. For any other
 self-hosted instance, substitute its URL.
+
 
 ## Getting the archive
 

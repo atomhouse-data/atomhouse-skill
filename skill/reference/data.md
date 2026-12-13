@@ -123,6 +123,14 @@ contain column names` error: a bare `idea` is parsed as a column name.
 `default` is not a place for a JSON object, a JSON boolean, or an unquoted string. It is raw SQL,
 so keep it to the documented expressions above.
 
+## Unique constraints & indexes
+
+To prevent duplicate rows on non-primary-key columns when creating a table with `create_table` or `create_app`:
+
+- **Single column:** set `"unique": true` on that column object.
+- **Composite (multi-column):** pass `"unique_keys": [["org_id", "slug"]]` at the table level.
+- **Existing table:** run `CREATE UNIQUE INDEX idx_name ON {schema}.{table} (col1, col2)` via `query`.
+
 ## Reading rows: sorting and filtering
 
 The two interfaces name these differently, and both have been guessed wrong:
