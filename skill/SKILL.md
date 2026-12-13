@@ -236,8 +236,8 @@ A workspace owner/admin can instead call the read-only MCP tool `query_workspace
 
 ## Functions: what they are for
 
-**Ask one question before writing a function: does this need to happen while nobody is looking** (on a schedule, on a row insert/update, or a secret rule hidden from the browser)?
-- **Yes** → write a JS function (`deploy_function`) and attach a trigger (`create_trigger`).
+**Ask one question before writing a function: does this need to happen while nobody is looking** (on a schedule, at a set time, on a row insert/update, calling an authenticated external HTTPS API, or a secret rule hidden from the browser)?
+- **Yes** → write a JS function (`deploy_function`) and attach a trigger (`create_trigger`) or proxy an external API through `atomhouse.http.request(connection, opts)` against a site-scoped connection (`set_site_connection`).
 - **No** → call REST directly from the page.
 
 A normal function request has a **2-second default (5-second max)** timeout and cannot call `atomhouse.ai`. Work that calls a model or runs up to 5 minutes must run as a task (`POST …/fn/{name}/tasks`). A function is either **API** or **AI trigger** (`ai_tool: true`); only AI-trigger functions appear in the app AI configuration and as app tools. Full API and trigger shapes: [reference/functions.md](reference/functions.md).
@@ -286,7 +286,7 @@ Deleting an app, model, role, or site is REST-only — see [Cleaning up](referen
 | `insert_rows` / `update_rows` / `delete_rows` | insert, update by PK, or delete by PK |
 | `deploy_function` / `test_function` / `list_functions` | deploy and test server-side JS functions |
 | `get_app_ai_config` / `set_app_ai_config` | read or change this app's model selection, built-in tools, external MCP and step limit; workspace connections remain human-only |
-| `create_trigger` / `list_triggers` / `delete_trigger` | schedule or row-change triggers for functions |
+| `create_trigger` / `list_triggers` / `delete_trigger` | run a function on a schedule (every N seconds, or at a time of day), on a row change, or not at all |
 | `assign_app_role` / `list_app_roles` / `set_app_role` | assign roles and configure table/row/column policies (`owner_id = {user_id}`) |
 | `put_object` / `get_object` / `list_objects` / `delete_object` | private object storage per app |
 | `publish_site` / `upload_site_file` / `site_status` / `unpublish_site` | publish static frontend files and verify asset/API checks |

@@ -335,7 +335,7 @@ Limits: `timeout_ms` 100–5000 (default 2000), 32 MiB memory, 256 KiB source, 1
 
 ### Triggers: workflows without a scheduler
 
-A function can run on its own — on a schedule, or when a row changes. You configure this over MCP, so a workflow needs no external cron:
+A function can run on its own — every N seconds, at a time of day, or when a row changes. You configure this over MCP, so a workflow needs no external cron:
 
 | Tool | Does |
 |---|---|
