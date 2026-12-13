@@ -339,7 +339,7 @@ A function can run on its own — on a schedule, or when a row changes. You conf
 
 | Tool | Does |
 |---|---|
-| `create_trigger` | `{app, function, kind}` — `schedule` with `interval_secs` (60–86400), or `table_change` with `table` + `events` |
+| `create_trigger` | `{app, function, kind}` — `schedule` with `interval_secs` (the plan's floor to 86400 — 300 s below Pro, 30 s on Pro and above), or `table_change` with `table` + `events` |
 | `list_triggers` | the triggers on a function, with last status |
 | `delete_trigger` | remove one |
 
