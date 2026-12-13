@@ -203,11 +203,13 @@ two calls that return ids:
 | Call | Returns |
 |---|---|
 | `GET /auth/me` | your own account — the only id you get for free |
-| `GET /workspaces/{ws}/members` | every member: `user_id`, `email`, `display_name`, `role` |
-| `GET …/apps/{app}/roles/{role_id}/members` | the holders of one role, with `user_id` and `email` |
+| `GET /workspaces/{ws}/members` | every member: `user_id`, `atom_id`, `display_name`, `role` |
+| `GET …/apps/{app}/roles/{role_id}/members` | the holders of one role, with `user_id` and `atom_id` |
 
 **You cannot read the users table**, and you do not need to: `/workspaces/{ws}/members` is the
-directory. Use the `email` to recognise a person and the `user_id` to write.
+directory. It names people by `atom_id` and `display_name` — the handles the person chose to be
+known by — and carries no address. Use the `atom_id` or `display_name` to recognise somebody and
+the `user_id` to write, and search the directory the same way: an address is not a search key.
 
 ### Adding somebody to the workspace
 
