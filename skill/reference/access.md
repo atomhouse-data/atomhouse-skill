@@ -74,9 +74,13 @@ set_app_role     { app, name: "borrower", tables: [
                      { table: "books", can_read: true,  can_write: false },
                      { table: "loans", can_read: true,  can_write: true,
                        write_filter: "borrower_id = {user_id}" } ] }
-assign_app_role  { app, email, role: "borrower" }
+assign_app_role  { app, atom_id: "alice01", role: "borrower" }
 list_app_roles   { app }
 ```
+
+`assign_app_role` names the person with `user_id` or `atom_id` — the two handles every member
+listing returns — or with `email` if you already know it. It answers with the id and the atom ID,
+never the address.
 
 - **A table not listed is a table the role cannot touch.** A custom role therefore does not
   silently gain tables created later — unlike `member`, whose list is maintained for you.
@@ -342,13 +346,17 @@ migration — the server does not know which column means "owner" — so pick on
 2. Write `owner_id` on every new row, from the caller's `{user_id}`.
 3. Change the role's filter to `owner_id = {user_id}`. Rows written before step 2 have a null
    `owner_id` and become invisible to their owner — check the count first.
-4. Backfill from `/workspaces/{ws}/members`, matching `email` to `user_id`:
+4. Backfill. The member directory no longer exposes addresses, so the mapping has to come from
+   somewhere you already have the address in: the invitation history keeps `email` next to the
+   `user_id` it admitted, and anyone who has not been invited is a person you ask.
 
 ```sql
-UPDATE loans SET owner_id = '<the id for old@example.com>' WHERE member_email = 'old@example.com'
+-- One row per accepted invitation, from `GET /workspaces/{ws}/invitations`.
+UPDATE loans SET owner_id = '<user_id for old@example.com>' WHERE member_email = 'old@example.com'
 ```
 
-One statement per person, or a `CASE` over the directory. Do this only for the rows you must keep.
+One statement per person, or a `CASE` over the values you collected. Do this only for the rows you
+must keep.
 
 **Start over.** If the rows are seed data or an import, `DROP` and re-create with the id column and
 re-import through the API — a row inserted by the API is stamped with the caller's id for you.
