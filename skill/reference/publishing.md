@@ -159,6 +159,49 @@ Design for this deliberately: a landing page that shows anonymous content and as
 the data routes is the shape that works. A page that assumes a cookie will be silently empty for
 every visitor who has not signed in.
 
+## External APIs & `fetch` from a site
+
+A published page inherits a Content-Security-Policy whose `connect-src` names `'self'` and
+the API origin. That is why an external CDN script fails, and why `fetch('https://api.…')`
+fails even when the endpoint sends CORS headers: the browser refuses before the request
+leaves.
+
+Two ways out, and the choice is about the credential, not the protocol:
+
+- **A public, no-auth endpoint** (map tiles, a JSON feed): allowlist the exact origin with
+  `set_site_connect_origins { "app": "shop", "site": "storefront", "origins":
+  ["https://api.example.com"] }`. Wildcards, `http://`, and private addresses are rejected,
+  so every origin has to be named.
+- **Anything with a key:** do not put the key in page JavaScript. Configure a site
+  connection with `set_site_connection`, call it from a function through
+  `atomhouse.http.request`, and have the page call
+  `POST /api/v1/workspaces/{ws}/apps/{app}/fn/{name}`. The secret stays on the server and
+  the page never sees it. See [functions.md](functions.md#calling-the-customers-api-atomhousehttp).
+
+## Custom domains
+
+A site answers on the platform's generated host without any setup. Pointing a customer's
+own domain at it is a one-time sequence, and **an added domain is not a live one**:
+
+1. `add_site_domain { "workspace": "…", "app": "shop", "site": "storefront", "domain":
+   "shop.example.com" }` — returns the TXT record to create.
+2. Create `_atomhouse-verify.shop.example.com` with the value it returned
+   (`atomhouse-verify=<token>`). This proves the domain is theirs; nothing else does.
+3. `verify_site_domain` — reads the TXT record. A missing or wrong record is reported as
+   such, and is the normal first answer while DNS propagates.
+4. **On a node with review on** (mainland deployments, where an unfiled domain cannot be
+   served at all) the domain stops at `pending_review` until an operator approves it in the
+   console. Ask the person to approve it; do not retry the verification.
+5. Only `active` is served. The certificate is issued on the first request after that.
+
+The allowance is per account, not per site: Basic 1, Pro 5, Enterprise 20, none on Free.
+`list_site_domains` shows the status and the primary flag; `delete_site_domain` removes one.
+
+A domain **under the platform's own domain** (`customer.atomhouse.cn`) is allowed — the TXT
+record needs the zone's owner, so it proves nothing less — except the names the platform
+already answers on: the console host, and the generated
+`<workspace>-<site>.<site_origin>` subtree.
+
 ## Preview releases & rollback
 
 By default, `upload_site_file` and `deploy_function` update **live** immediately. When an app is already in production and you want to iterate on its site pages and JS functions together without affecting live visitors:

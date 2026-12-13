@@ -1,6 +1,6 @@
 ---
 name: atomhouse
-version: 0.5.5
+version: 0.6.0
 description: "Build a working web app on atomhouse, a self-hosted data platform: create an app, design tables, query them with DuckDB SQL, add JS functions and scheduled or row-change triggers, store objects, publish a static site, and scope rows and columns per user. Configure the built-in AI agent with a workspace model, built-in tools, AI-trigger functions, external MCP servers (static token or OAuth), and per-app tool allowlists. Use when the user mentions atomhouse, or asks for a website, backend, form app or admin panel *with accounts and a database*, an AI agent or MCP-backed app, or wants to create tables, query data, configure an agent or publish a page on this platform. Not for a static page with no data behind it."
 triggers: ["atomhouse", "build a web app with accounts and a database", "create tables and query data", "build a form app or admin panel", "configure a built-in AI agent or MCP tools", "publish a static site"]
 ---
@@ -106,6 +106,11 @@ Ask `tools/list` whenever you need exact MCP parameter names rather than guessin
 - External CSS/JS is blocked by CSP; upload assets instead.
 - Publishing needs consent; `publish_site` makes the page public.
 - `atomhouse.ai` only runs in a task, and `/ai` has no JSON mode.
+- A page can `fetch()` only same-origin and allowlisted origins. External calls need
+  `set_site_connect_origins` (public, no-auth) or a site connection behind a function
+  (`atomhouse.http`, keeps the key off the page).
+- A custom domain is not live when `add_site_domain` returns: it needs the TXT record, then
+  `verify_site_domain`, then — on a node with review on — an operator's approval.
 - App-scoped `query` cannot join two apps; use separate queries, or `query_workspace` as an owner/admin.
 - Workspace model connections are human-only in **Workspace settings → AI**; an app can choose an existing connection/model with `set_app_ai_config` over MCP.
 - `create_app`/`create_table` `default` is raw SQL: quote string literals (`"'idea'"`), use a full `CAST(...)` for dates, or omit it and seed the value. Use `"unique": true` on a column or `"unique_keys": [["col1", "col2"]]` on the table to prevent duplicates.
@@ -285,6 +290,9 @@ Deleting an app, model, role, or site is REST-only — see [Cleaning up](referen
 | `assign_app_role` / `list_app_roles` / `set_app_role` | assign roles and configure table/row/column policies (`owner_id = {user_id}`) |
 | `put_object` / `get_object` / `list_objects` / `delete_object` | private object storage per app |
 | `publish_site` / `upload_site_file` / `site_status` / `unpublish_site` | publish static frontend files and verify asset/API checks |
+| `add_site_domain` / `list_site_domains` / `verify_site_domain` / `delete_site_domain` | bind the customer's own domain to a site: add it, check the TXT proof it asks for, remove it |
+| `set_site_connection` / `list_site_connections` / `delete_site_connection` | a named outbound HTTP API a site's functions may call; the secret is write-only |
+| `set_site_connect_origins` | the exact `https` origins this site's pages may `fetch()` (CSP `connect-src`) |
 | `request_app_access` / `list_access_requests` / `review_access_request` | request or approve/reject app access |
 | `test_account` / `return_test_account` | borrow and release a 30-minute test user |
 
@@ -295,8 +303,8 @@ The paths below are relative to this `SKILL.md`; the index is [reference/README.
 | Document | Read it when |
 |---|---|
 | [reference/data.md](reference/data.md) | writing DuckDB SQL, dates, `GROUP BY`, saved models, CSV import/export, or checking [Sizes and limits](reference/data.md#sizes-and-limits) |
-| [reference/functions.md](reference/functions.md) | building server functions, cron/row triggers, object storage, or [calling a model](reference/functions.md#calling-a-model) |
-| [reference/publishing.md](reference/publishing.md) | publishing a site, CSP rules, CSRF writes, Hosted SSO, or WebSocket `realtime` |
+| [reference/functions.md](reference/functions.md) | building server functions, cron/row triggers, object storage, [calling a model](reference/functions.md#calling-a-model), or [calling the customer's API](reference/functions.md#calling-the-customers-api-atomhousehttp) |
+| [reference/publishing.md](reference/publishing.md) | publishing a site, [custom domains](reference/publishing.md#custom-domains), [calling an external API or `fetch()`](reference/publishing.md#external-apis--fetch-from-a-site), CSP rules, CSRF writes, Hosted SSO, or WebSocket `realtime` |
 | [reference/access.md](reference/access.md) | `machine_credential`, row/column filters, invitations, `auto_join`, `test_account`, [Cleaning up](reference/access.md#cleaning-up), or verifying work |
 | [reference/pitfalls.md](reference/pitfalls.md) | a result looked successful but was wrong; read this before calling an app done |
 | [reference/auth.md](reference/auth.md) | device flow, password/Google options, or published-site sign-in/logout |

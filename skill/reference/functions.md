@@ -24,7 +24,7 @@ export default function (req) {
 | List | `GET …/functions` | `list_functions` |
 | Call | `POST …/fn/{name}` | — (REST only) |
 
-To stage function changes alongside site changes without affecting live callers, create a preview release (`create_release`), pass `release: "draft"` to `deploy_function` / `list_functions` (or `?release=draft` in REST), and pass `X-AtomHouse-Release: <id>` when calling `/fn/{name}` — see [reference/publishing.md#preview-releases--rollback](../publishing.md#preview-releases--rollback).
+To stage function changes alongside site changes without affecting live callers, create a preview release (`create_release`), pass `release: "draft"` to `deploy_function` / `list_functions` (or `?release=draft` in REST), and pass `X-AtomHouse-Release: <id>` when calling `/fn/{name}` — see [publishing.md#preview-releases--rollback](publishing.md#preview-releases--rollback).
 
 ### Function type: AI trigger
 
@@ -54,7 +54,42 @@ Editing an existing function's type is also available through `PATCH …/functio
 
 **Not available:** `fetch`, filesystem, timers, `require`, environment variables. A function is a pure transform over data it is allowed to see, so there is no general network egress to leak through.
 
-**One narrow exception, and it is the only one:** `atomhouse.ai` reaches *the model endpoint this workspace configured*, with the workspace's key, as the caller. There is no `fetch` beside it. If a workspace has no connection, the call throws a message saying so.
+**Two narrow exceptions, and they are the only ones:** `atomhouse.ai` reaches *the model endpoint this workspace configured*, with the workspace's key, as the caller; `atomhouse.http` reaches *an API somebody named on this site* (below). Neither is `fetch`: a function cannot address a host of its own choosing.
+
+### Calling the customer's API (`atomhouse.http`)
+
+A page must not hold an API key, and a function has no `fetch`. The way through is a
+**named connection** on a published site: the base URL, the auth type and the secret are
+stored on the server, and a function asks for it by name.
+
+```js
+export default function (req) {
+  const res = atomhouse.http.request('weather', {
+    method: 'GET',
+    path: '/v1/forecast',
+    query: { city: req.query.city || 'beijing' },
+  })
+  if (!res.ok) return { error: 'upstream failed', status: res.status }
+  return { forecast: res.json }
+}
+```
+
+Shorthands: `atomhouse.http.get(connection, path, opts)` and
+`atomhouse.http.post(connection, path, body, opts)`.
+
+- **The secret never reaches the page or the logs.** The host injects it; `bearer`,
+  `header`, `basic` and `query` are all supported.
+- **The path is relative.** It must be empty or start with `/`; `..`, `@` and `//` are
+  rejected so a function cannot redirect the connection to another host.
+- **Several sites, one name.** If two sites in the app define the same connection name,
+  pass `{ site: 'site-slug' }` in the options.
+- **Limits:** 5 external calls per synchronous invocation (20 in a background task), 2 MiB
+  response cap, public `https` hosts only. Private, loopback and metadata addresses are
+  blocked after DNS resolution, and redirects are not followed.
+
+Configure it with `set_site_connection` (or Console → Site Settings → External API
+Connections). Read back `list_site_connections` — it returns a 4-character hint, never the
+secret.
 
 ### Tasks: progress events and write visibility
 

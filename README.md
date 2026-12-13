@@ -35,7 +35,24 @@ The skill explains the API endpoints, permissions, MCP workflow, and the
 `bootstrap` call that discovers the account's workspaces and apps. It contains
 no inventory of your data — the agent asks AtomHouse for that at runtime.
 
-## Which package should I use?
+## What's in this repository
+
+This repository *is* the npm package: `package.json`, the CLI in `bin/`, its sources in
+`src/`, and the skill documents in `skill/`. `npm publish` ships the same four paths, so the
+repository and the published package cannot drift.
+
+The server is a different repository, [atomhouse-data/atomhouse](https://github.com/atomhouse-data/atomhouse).
+This package holds no inventory of anyone's data — the agent asks the server at runtime.
+
+| Path | What it is |
+| --- | --- |
+| `skill/SKILL.md` | the skill itself; the entry point an agent reads |
+| `skill/INSTALL.md` | the short connection guide, read before `SKILL.md` |
+| `skill/reference/` | lazily-read detail: data, functions, publishing, access, auth, pitfalls |
+| `src/` | the CLI (`add`, `login`, `doctor`) and the MCP client |
+| `test/` | `node --test`; the suite runs in CI before publishing |
+
+## Which service?
 
 The default is AtomHouse's hosted service at `https://atomhouse.cn`. For the
 international service, use the same package with:
@@ -46,25 +63,8 @@ npx atomhouse-skill add --base-url https://atomhouse.cloud
 
 `add` is offline for the default skill. `--base-url` downloads that instance's
 fresh skill package instead, so the endpoint, sign-in links and examples match
-the service you chose. The separate `atomhouse-cloud-skill` package remains
-available for agents that install the two skills side by side.
-
-## Supported agents
-
-The same skill format works in each of these runtimes; the installer writes to
-the runtime's home skills directory:
-
-| Agent | Command | Default directory |
-|---|---|---|
-| Claude Code | `npx atomhouse-skill add --target claude` | `~/.claude/skills/atomhouse` |
-| Codex | `npx atomhouse-skill add --target codex` | `~/.codex/skills/atomhouse` |
-| DeepSeek Harness | `npx atomhouse-skill add --target dsh` | `~/.dsh/skills/atomhouse` |
-| Cursor | `npx atomhouse-skill add --target cursor` | `~/.cursor/skills/atomhouse` |
-| WorkBuddy | `npx atomhouse-skill add --target workbuddy` | `~/.workbuddy/skills/atomhouse` |
-| Other filesystem agents | `npx atomhouse-skill add --target generic --dir /path/to/skills` | your directory |
-
-`CODEX_HOME`, `DSH_HOME`, `CURSOR_HOME` and `WORKBUDDY_HOME` override the
-respective home directory. `--project` applies to Claude Code only.
+the service you chose. One package covers both services; there is no separate
+cloud package to install beside it.
 
 ## Install
 
@@ -126,6 +126,23 @@ For a self-hosted instance, download that instance's generated skill instead:
 ```bash
 npx atomhouse-skill add --base-url https://atomhouse.example.com
 ```
+
+## Supported agents
+
+The same skill format works in each of these runtimes; the installer writes to
+the runtime's home skills directory:
+
+| Agent | Command | Default directory |
+|---|---|---|
+| Claude Code | `npx atomhouse-skill add --target claude` | `~/.claude/skills/atomhouse` |
+| Codex | `npx atomhouse-skill add --target codex` | `~/.codex/skills/atomhouse` |
+| DeepSeek Harness | `npx atomhouse-skill add --target dsh` | `~/.dsh/skills/atomhouse` |
+| Cursor | `npx atomhouse-skill add --target cursor` | `~/.cursor/skills/atomhouse` |
+| WorkBuddy | `npx atomhouse-skill add --target workbuddy` | `~/.workbuddy/skills/atomhouse` |
+| Other filesystem agents | `npx atomhouse-skill add --target generic --dir /path/to/skills` | your directory |
+
+`CODEX_HOME`, `DSH_HOME`, `CURSOR_HOME` and `WORKBUDDY_HOME` override the
+respective home directory. `--project` applies to Claude Code only.
 
 ## Verify
 
@@ -217,3 +234,17 @@ try {
 `callStructured()` returns `structuredContent` for normal application code. JSON-RPC and
 transport failures throw `McpError`; tool-level failures throw `McpToolError` unless
 `{ throwOnToolError: false }` is passed.
+
+## Releasing
+
+The version lives in `package.json` and in the frontmatter of `skill/SKILL.md`; both must
+match, because a server compares its own skill version with the one an agent reports.
+
+```bash
+npm run release:check     # both versions agree, tests pass
+git commit -am "Release atomhouse-skill X.Y.Z"
+git tag vX.Y.Z && git push --tags
+```
+
+Publishing a GitHub release runs `.github/workflows/publish-npm.yml`, which re-runs the
+tests and then `npm publish`.
