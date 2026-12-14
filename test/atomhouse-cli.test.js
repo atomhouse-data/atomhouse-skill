@@ -1,0 +1,644 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { PassThrough } from 'node:stream'
+import { test } from 'node:test'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { unzipSync, zipSync } from 'fflate'
+import { credentialPath, parseZipEntries, runCli } from '../skill/scripts/atomhouse.mjs'
+
+const execFileAsync = promisify(execFile)
+
+function makeCapture() {
+  let out = ''
+  let err = ''
+  return {
+    stdout: { write: (s) => { out += String(s) } },
+    stderr: { write: (s) => { err += String(s) } },
+    get out() { return out },
+    get err() { return err },
+  }
+}
+
+test('token set/path/clear stores 0600 credentials and never prints secret', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ah-cli-'))
+  const prevDir = process.env.ATOMHOUSE_CONFIG_DIR
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_CONFIG_DIR = dir
+  delete process.env.ATOMHOUSE_TOKEN
+  try {
+    const cap1 = makeCapture()
+    const stdin = new PassThrough()
+    stdin.end('secret_tok_123\n')
+    const code1 = await runCli(['token', 'set', '--account', 'work', '--base-url', 'https://atomhouse.cloud'], {
+      stdout: cap1.stdout,
+      stderr: cap1.stderr,
+      stdin,
+    })
+    assert.equal(code1, 0)
+    assert.ok(!cap1.out.includes('secret_tok_123'))
+
+    const expectedPath = credentialPath('work')
+    const st = await stat(expectedPath)
+    assert.equal(st.mode & 0o777, 0o600)
+    assert.equal((await readFile(expectedPath, 'utf8')).trim(), 'secret_tok_123')
+
+    const cap2 = makeCapture()
+    await runCli(['token', 'path', '--account', 'work'], { stdout: cap2.stdout, stderr: cap2.stderr })
+    assert.equal(cap2.out.trim(), expectedPath)
+
+    const cap3 = makeCapture()
+    await runCli(['token', 'clear', '--account', 'work'], { stdout: cap3.stdout, stderr: cap3.stderr })
+    await assert.rejects(() => stat(expectedPath))
+  } finally {
+    if (prevDir === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
+    else process.env.ATOMHOUSE_CONFIG_DIR = prevDir
+    if (prevTok !== undefined) process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('resource commands (workspace, app, table, sql, object, site, fn, release) call /api/v1/mcp and reject legacy wrappers', async () => {
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'test_bearer_token'
+  const tmpDir = await mkdtemp(path.join(tmpdir(), 'ah-res-'))
+  const calls = []
+  const mockFetch = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : null
+    calls.push({ url, body })
+    if (url.endsWith('/api/v1/mcp')) {
+      if (body.method === 'tools/list') {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: body.id,
+            result: {
+              tools: [
+                { name: 'revoke_app_role' },
+                { name: 'bootstrap' },
+                { name: 'add_member' },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            content: [{ type: 'text', text: 'ok' }],
+            structuredContent: {
+              tool: body.params.name,
+              args: body.params.arguments,
+              account: { email: 'dev@example.com' },
+            },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return new Response('unexpected non-MCP endpoint: ' + url, { status: 404 })
+  }
+
+  try {
+    const capWho = makeCapture()
+    assert.equal(await runCli(['whoami', '--base-url', 'https://atomhouse.cn'], { ...capWho, fetch: mockFetch }), 0)
+    assert.equal(JSON.parse(capWho.out).account.email, 'dev@example.com')
+
+    const runOk = async (args) => {
+      const cap = makeCapture()
+      const code = await runCli(args, { ...cap, fetch: mockFetch })
+      assert.equal(code, 0)
+      return JSON.parse(cap.out)
+    }
+
+    assert.equal((await runOk(['workspace', 'info'])).tool, 'bootstrap')
+
+    const appRes = await runOk(['app', 'create', 'Demo App', '--slug', 'demo', '-w', 'ws1'])
+    assert.equal(appRes.tool, 'create_app')
+    assert.equal(appRes.args.name, 'Demo App')
+    assert.equal(appRes.args.slug, 'demo')
+    assert.equal(appRes.args.workspace, 'ws1')
+
+    const appNoSlug = await runOk(['app', '-w', 'rv6ja3u0', 'create', 'test', '--description', 'desc here'])
+    assert.equal(appNoSlug.args.name, 'test')
+    assert.equal(appNoSlug.args.slug, 'test')
+    assert.equal(appNoSlug.args.workspace, 'rv6ja3u0')
+    assert.equal(appNoSlug.args.description, 'desc here')
+
+    const appLongSlug = await runOk(['app', 'create', 'My Cool-App 1234567890'])
+    assert.equal(appLongSlug.args.slug, 'mycoolapp1234567')
+    assert.ok(/^[a-z0-9]{1,16}$/.test(appLongSlug.args.slug))
+
+    const aiSet = await runOk(['app', 'ai', 'set', '-a', 'demo', '--provider', 'openai', '--model', 'gpt-4o', '--builtin-tools', 'data_query,data_schema,file_read', '--external-mcp', 'true', '--max-steps', '12'])
+    assert.equal(aiSet.tool, 'set_app_ai_config')
+    assert.equal(aiSet.args.provider, 'openai')
+    assert.deepEqual(aiSet.args.builtin_tools, ['data_query', 'data_schema', 'file_read'])
+    assert.equal(aiSet.args.external_mcp_enabled, true)
+    assert.equal(aiSet.args.agent_max_steps, 12)
+
+    const accReq = await runOk(['app', 'access', 'request', '-a', 'demo', '--capability', 'write', '--reason', 'need access'])
+    assert.equal(accReq.tool, 'request_app_access')
+    assert.equal(accReq.args.reason, 'need access')
+    assert.equal(accReq.args.capability, 'write')
+
+    const roleSet = await runOk(['app', 'role', 'set', 'viewer', '-a', 'demo', '--description', 'read only'])
+    assert.equal(roleSet.tool, 'set_app_role')
+    assert.equal(roleSet.args.name, 'viewer')
+    assert.equal(roleSet.args.description, 'read only')
+
+    const roleAssign = await runOk(['app', 'role', 'assign', 'viewer', '-a', 'demo', '--email', 'u@example.com'])
+    assert.equal(roleAssign.tool, 'assign_app_role')
+    assert.equal(roleAssign.args.email, 'u@example.com')
+
+    const tblRead = await runOk(['table', 'read', 'notes', '-a', 'demo', '--count', '--limit', '10', '--filters', '[{"column":"id","op":"eq","value":1}]'])
+    assert.equal(tblRead.tool, 'read_rows')
+    assert.equal(tblRead.args.count, true)
+    assert.equal(tblRead.args.limit, 10)
+    assert.equal(tblRead.args.filters[0].column, 'id')
+
+    const tblUpd = await runOk(['table', 'update', 'notes', '-a', 'demo', '--json', '[{"pk":{"id":1},"values":{"body":"x"}}]'])
+    assert.equal(tblUpd.tool, 'update_rows')
+    assert.equal(tblUpd.args.updates[0].pk.id, 1)
+
+    const tblDel = await runOk(['table', 'delete', 'notes', '-a', 'demo', '--keys', '[{"id":1}]'])
+    assert.equal(tblDel.tool, 'delete_rows')
+    assert.equal(tblDel.args.keys[0].id, 1)
+
+    const tblRes = await runOk(['table', 'insert', 'notes', '-a', 'demo', '--json', '[{"id":1}]'])
+    assert.equal(tblRes.tool, 'insert_rows')
+    assert.equal(tblRes.args.table, 'notes')
+    assert.deepEqual(tblRes.args.rows, [{ id: 1 }])
+
+    const sqlRes = await runOk(['sql', 'SELECT 1', '-a', 'demo'])
+    assert.equal(sqlRes.tool, 'query')
+    assert.equal(sqlRes.args.sql, 'SELECT 1')
+
+    const localTxt = path.join(tmpDir, 'hello.txt')
+    await (await import('node:fs/promises')).writeFile(localTxt, 'hi atomhouse')
+    const objRes = await runOk(['object', 'put', 'docs/hello.txt', '--file', localTxt, '-a', 'demo'])
+    assert.equal(objRes.tool, 'put_object')
+    assert.equal(objRes.args.content, 'hi atomhouse')
+    assert.equal(objRes.args.encoding, 'utf8')
+
+    const sitePub = await runOk(['site', 'publish', '-a', 'demo', '--slug', 'portal', '--title', 'Portal', '--index-file', 'main.html'])
+    assert.equal(sitePub.tool, 'publish_site')
+    assert.equal(sitePub.args.slug, 'portal')
+    assert.equal(sitePub.args.index_file, 'main.html')
+
+    const siteConn = await runOk(['site', 'connection', 'set', 'stripe', '-a', 'demo', '--url', 'https://api.stripe.com', '--auth-type', 'bearer', '--methods', 'GET,POST', '--timeout-ms', '5000', '--enable'])
+    assert.equal(siteConn.tool, 'set_site_connection')
+    assert.equal(siteConn.args.base_url, 'https://api.stripe.com')
+    assert.equal(siteConn.args.auth_type, 'bearer')
+    assert.deepEqual(siteConn.args.allowed_methods, ['GET', 'POST'])
+    assert.equal(siteConn.args.enabled, true)
+
+    const siteRes = await runOk(['site', 'upload', 'index.html', '--file', localTxt, '-a', 'demo', '--release', 'draft'])
+    assert.equal(siteRes.tool, 'upload_site_file')
+    assert.equal(siteRes.args.path, 'index.html')
+    assert.equal(siteRes.args.encoding, 'utf8')
+    assert.equal(siteRes.args.release, 'draft')
+
+    const siteB64 = await runOk(['site', 'upload', 'index.html', '--file', localTxt, '--encoding', 'base64', '-a', 'demo'])
+    assert.equal(siteB64.args.encoding, 'base64')
+    assert.equal(siteB64.args.content, Buffer.from('hi atomhouse').toString('base64'))
+
+    const siteNorm = await runOk(['site', 'upload', 'index.html', '--file', localTxt, '--encoding', 'utf-8', '-a', 'demo'])
+    assert.equal(siteNorm.args.encoding, 'utf8')
+    assert.equal(siteNorm.args.content, 'hi atomhouse')
+
+    const capsRes = await runOk(['capabilities'])
+    assert.deepEqual(capsRes.tools, ['add_member', 'bootstrap', 'revoke_app_role'])
+
+    const memAdd = await runOk(['workspace', 'member', 'add', '--atom-id', 'alice01', '--role', 'admin', '-w', 'ws1'])
+    assert.equal(memAdd.tool, 'add_member')
+    assert.equal(memAdd.args.atom_id, 'alice01')
+    assert.equal(memAdd.args.role, 'admin')
+    assert.equal(memAdd.args.workspace, 'ws1')
+
+    const memRem = await runOk(['workspace', 'member', 'remove', '--email', 'alice@example.com'])
+    assert.equal(memRem.tool, 'remove_member')
+    assert.equal(memRem.args.email, 'alice@example.com')
+
+    const roleRev = await runOk(['app', 'role', 'revoke', '-a', 'demo', '--user-id', 'u_123'])
+    assert.equal(roleRev.tool, 'revoke_app_role')
+    assert.equal(roleRev.args.app, 'demo')
+    assert.equal(roleRev.args.user_id, 'u_123')
+
+    const domRes = await runOk(['site', 'domain', 'add', 'app.example.com', '-a', 'demo'])
+    assert.equal(domRes.tool, 'add_site_domain')
+    assert.equal(domRes.args.domain, 'app.example.com')
+
+    const fnTaskStart = await runOk(['fn', 'task', 'start', 'greet', '-a', 'demo', '--method', 'post', '--body', '{"x":1}'])
+    assert.equal(fnTaskStart.tool, 'start_function_task')
+    assert.equal(fnTaskStart.args.app, 'demo')
+    assert.equal(fnTaskStart.args.name, 'greet')
+    assert.equal(fnTaskStart.args.method, 'POST')
+    assert.deepEqual(fnTaskStart.args.body, { x: 1 })
+
+    const fnTaskStatus = await runOk(['fn', 'task', 'status', 'task_abc', '-w', 'ws1'])
+    assert.equal(fnTaskStatus.tool, 'get_function_task')
+    assert.equal(fnTaskStatus.args.task_id, 'task_abc')
+    assert.equal(fnTaskStatus.args.workspace, 'ws1')
+    assert.equal(fnTaskStatus.args.app, undefined)
+
+    const fnRes = await runOk(['fn', 'deploy', 'greet', '--file', localTxt, '-a', 'demo', '--method', 'POST', '--timeout-ms', '3000', '--release', 'draft'])
+    assert.equal(fnRes.tool, 'deploy_function')
+    assert.equal(fnRes.args.name, 'greet')
+    assert.equal(fnRes.args.source, 'hi atomhouse')
+    assert.equal(fnRes.args.method, 'post')
+    assert.equal(fnRes.args.timeout_ms, 3000)
+
+    const fnTest = await runOk(['fn', 'test', 'greet', '--file', localTxt, '-a', 'demo', '--method', 'post', '--body', '{"items":[1,2]}'])
+    assert.equal(fnTest.tool, 'test_function')
+    assert.equal(fnTest.args.method, 'POST')
+    assert.deepEqual(fnTest.args.body, { items: [1, 2] })
+
+    const fnCall = await runOk(['fn', 'call', 'greet', '-a', 'demo', '--method', 'post', '--body', '{"x":1}'])
+    assert.equal(fnCall.tool, 'call_function')
+    assert.equal(fnCall.args.method, 'POST')
+
+    const trigCr = await runOk(['fn', 'trigger', 'create', 'greet', '-a', 'demo', '--kind', 'schedule', '--interval-secs', '60'])
+    assert.equal(trigCr.tool, 'create_trigger')
+    assert.equal(trigCr.args.kind, 'schedule')
+    assert.equal(trigCr.args.interval_secs, 60)
+
+    const trigDel = await runOk(['fn', 'trigger', 'delete', 'greet', 'trig_1', '-a', 'demo'])
+    assert.equal(trigDel.tool, 'delete_trigger')
+    assert.equal(trigDel.args.function, 'greet')
+    assert.equal(trigDel.args.trigger_id, 'trig_1')
+
+    const relCreate = await runOk(['release', 'create', '-a', 'demo', '--note', 'v2 preview'])
+    assert.equal(relCreate.tool, 'create_release')
+    assert.equal(relCreate.args.note, 'v2 preview')
+
+    const relRes = await runOk(['release', 'promote', 'v2', '-a', 'demo'])
+    assert.equal(relRes.tool, 'promote_release')
+    assert.equal(relRes.args.release, 'v2')
+
+    const relDisc = await runOk(['release', 'discard', 'v2', '-a', 'demo'])
+    assert.equal(relDisc.tool, 'discard_release')
+    assert.equal(relDisc.args.release, 'v2')
+
+    const capHelp = makeCapture()
+    assert.equal(await runCli(['app', '--help'], { ...capHelp, fetch: mockFetch }), 0)
+    assert.ok(capHelp.out.includes('app role set'))
+
+    const appUpd = await runOk(['app', 'update', '-a', 'demo', '--name', 'Demo 2', '--description', 'updated', '--requests-open', 'false'])
+    assert.equal(appUpd.tool, 'update_app')
+    assert.equal(appUpd.args.name, 'Demo 2')
+    assert.equal(appUpd.args.description, 'updated')
+    assert.equal(appUpd.args.requests_open, false)
+
+    const origClr = await runOk(['site', 'origins', 'clear', '-a', 'demo'])
+    assert.equal(origClr.tool, 'set_site_connect_origins')
+    assert.deepEqual(origClr.args.origins, [])
+
+    process.env.TEST_STRIPE_SEC = 'sk_test_xyz'
+    const connEnv = await runOk(['site', 'connection', 'set', 'stripe2', '-a', 'demo', '--url', 'https://api.stripe.com', '--auth-secret-env', 'TEST_STRIPE_SEC'])
+    delete process.env.TEST_STRIPE_SEC
+    assert.equal(connEnv.args.auth_secret, 'sk_test_xyz')
+
+    await assert.rejects(() => runCli(['app', 'create', '中文应用'], { ...makeCapture(), fetch: mockFetch }), /--slug/)
+    await assert.rejects(() => runCli(['table', 'read', 'notes', '-a', 'demo', '--limit', 'abc'], { ...makeCapture(), fetch: mockFetch }), /invalid number/)
+    await assert.rejects(() => runCli(['token', 'set', 'leaked_secret'], { ...makeCapture(), fetch: mockFetch }), /positional argument/)
+    await assert.rejects(() => runCli(['whoami', '--base-url', 'http://remote.example'], { ...makeCapture(), fetch: mockFetch }), /plaintext http:\/\//)
+
+    for (const legacy of ['tools', 'schema', 'call', 'api']) {
+      await assert.rejects(() => runCli([legacy], { ...makeCapture(), fetch: mockFetch }), /unknown command/)
+    }
+    assert.ok(calls.every((c) => c.url.endsWith('/api/v1/mcp')))
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('build-zip.mjs packs SKILL.md, INSTALL.md, scripts/atomhouse.mjs, and reference docs', async () => {
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
+  await execFileAsync('node', ['scripts/build-zip.mjs'], { cwd: repoRoot })
+  const zipBytes = await readFile(path.join(repoRoot, 'dist', 'atomhouse-skill.zip'))
+  const entries = unzipSync(new Uint8Array(zipBytes))
+  const names = Object.keys(entries)
+  assert.ok(names.includes('atomhouse/SKILL.md'))
+  assert.ok(names.includes('atomhouse/INSTALL.md'))
+  assert.ok(names.includes('atomhouse/scripts/atomhouse.mjs'))
+  assert.ok(names.includes('atomhouse/reference/cli.md'))
+  assert.ok(names.includes('atomhouse/reference/mcp-fallback.md'))
+  assert.ok(names.includes('atomhouse/reference/rest-api.md'))
+  assert.ok(names.includes('atomhouse/reference/hosting-advanced.md'))
+  assert.ok(names.includes('atomhouse/reference/ai.md'))
+  assert.ok(names.includes('atomhouse/reference/access.md'))
+  assert.ok(names.includes('atomhouse/reference/data.md'))
+  assert.ok(!names.includes('atomhouse/reference/publishing.md'))
+  assert.ok(!names.includes('atomhouse/reference/auth.md'))
+  assert.ok(!names.includes('atomhouse/reference/pitfalls.md'))
+})
+
+test('login prints code & link immediately and claim <code> saves token', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ah-login-'))
+  const prevDir = process.env.ATOMHOUSE_CONFIG_DIR
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_CONFIG_DIR = dir
+  delete process.env.ATOMHOUSE_TOKEN
+
+  let approved = false
+  let lastTokenBody = null
+  const mockFetch = async (url, init = {}) => {
+    if (url.endsWith('/api/v1/auth/device')) {
+      return new Response(
+        JSON.stringify({
+          device_code: 'dev_code_1',
+          user_code: 'VXMN-VLMM',
+          verification_uri_complete: 'https://atomhouse.cn/app/#/device?code=VXMN-VLMM',
+          expires_in: 600,
+          interval: 2,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (url.endsWith('/api/v1/auth/device/token')) {
+      lastTokenBody = JSON.parse(init.body)
+      return new Response(
+        JSON.stringify(
+          approved
+            ? { status: 'approved', access_token: 'ah_sess_999', user: { email: 'user@example.com' } }
+            : { status: 'pending' },
+        ),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return new Response('not found', { status: 404 })
+  }
+
+  try {
+    const capStart = makeCapture()
+    const codeStart = await runCli(['login', '--base-url', 'https://atomhouse.cn', '--account', 'work'], {
+      ...capStart,
+      fetch: mockFetch,
+    })
+    assert.equal(codeStart, 0)
+    assert.ok(capStart.out.includes('VXMN-VLMM'))
+    assert.ok(capStart.out.includes('https://atomhouse.cn/app/#/device?code=VXMN-VLMM'))
+    assert.ok(capStart.out.includes('claim VXMN-VLMM'))
+
+    const capPending = makeCapture()
+    const codePending = await runCli(['claim', 'vxmn-vlmm', '--account', 'work'], { ...capPending, fetch: mockFetch })
+    assert.equal(codePending, 2)
+    assert.equal(lastTokenBody.user_code, 'VXMN-VLMM')
+    assert.equal(lastTokenBody.wait_seconds, 0)
+
+    approved = true
+    const capDone = makeCapture()
+    const codeDone = await runCli(['claim', 'VXMN-VLMM', '--account', 'work'], { ...capDone, fetch: mockFetch })
+    assert.equal(codeDone, 0)
+    assert.ok(capDone.out.includes('user@example.com'))
+    assert.equal((await readFile(credentialPath('work'), 'utf8')).trim(), 'ah_sess_999')
+
+    await assert.rejects(
+      () => runCli(['whoami', '--account', 'work', '--base-url', 'https://evil.example'], { ...makeCapture(), fetch: mockFetch }),
+      /bound to https:\/\/atomhouse\.cn/,
+    )
+  } finally {
+    if (prevDir === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
+    else process.env.ATOMHOUSE_CONFIG_DIR = prevDir
+    if (prevTok !== undefined) process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('built-in http fallback works without global fetch (Node 14/16 compatibility) and workspace query omits -w', async () => {
+  const http = await import('http')
+  const server = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            content: [{ type: 'text', text: 'ok' }],
+            structuredContent: { tool: body.params.name, args: body.params.arguments },
+          },
+        }),
+      )
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'node14_fallback_tok'
+  try {
+    const cap = makeCapture()
+    const code = await runCli(
+      ['workspace', 'query', 'SELECT 1', '--base-url', `http://127.0.0.1:${port}`],
+      { ...cap, fetch: null },
+    )
+    assert.equal(code, 0)
+    const parsed = JSON.parse(cap.out)
+    assert.equal(parsed.tool, 'query_workspace')
+    assert.equal(parsed.args.sql, 'SELECT 1')
+    assert.equal(parsed.args.workspace, undefined)
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('claim --wait polls until approved and times out cleanly', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ah-wait-'))
+  const prevDir = process.env.ATOMHOUSE_CONFIG_DIR
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_CONFIG_DIR = dir
+  delete process.env.ATOMHOUSE_TOKEN
+
+  let polls = 0
+  const mockFetch = async () => {
+    polls += 1
+    if (polls < 3) {
+      return new Response(JSON.stringify({ status: 'pending' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    return new Response(
+      JSON.stringify({ status: 'approved', access_token: 'ah_wait_ok', user: { email: 'wait@example.com' } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+  }
+
+  try {
+    const cap = makeCapture()
+    const code = await runCli(['claim', 'ZRCD-LHDN', '--wait', '--base-url', 'https://atomhouse.cn'], {
+      ...cap,
+      fetch: mockFetch,
+      pollIntervalMs: 5,
+      maxWaitMs: 500,
+    })
+    assert.equal(code, 0)
+    assert.equal(polls, 3)
+    assert.ok(cap.out.includes('wait@example.com'))
+    assert.equal((await readFile(credentialPath('default'), 'utf8')).trim(), 'ah_wait_ok')
+
+    const alwaysPending = async () =>
+      new Response(JSON.stringify({ status: 'pending' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    await assert.rejects(
+      () =>
+        runCli(['claim', 'ZRCD-LHDN', '--wait'], {
+          ...makeCapture(),
+          fetch: alwaysPending,
+          pollIntervalMs: 5,
+          maxWaitMs: 15,
+        }),
+      /timed out after 10 minutes/,
+    )
+  } finally {
+    if (prevDir === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
+    else process.env.ATOMHOUSE_CONFIG_DIR = prevDir
+    if (prevTok !== undefined) process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('whoami sends skill_version and auto-upgrades when server reports skill_update', async () => {
+  const skillRoot = await mkdtemp(path.join(tmpdir(), 'ah-skill-auto-'))
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  const prevNoUpg = process.env.ATOMHOUSE_NO_AUTO_UPGRADE
+  process.env.ATOMHOUSE_TOKEN = 'test_tok'
+  delete process.env.ATOMHOUSE_NO_AUTO_UPGRADE
+
+  const zipBytes = zipSync({
+    'atomhouse/SKILL.md': Buffer.from('---\nname: atomhouse\nversion: 0.8.0\n---\n# upgraded\n'),
+    'atomhouse/scripts/atomhouse.mjs': Buffer.from('#!/usr/bin/env node\n// upgraded\n'),
+  })
+
+  try {
+    await mkdir(path.join(skillRoot, 'scripts'), { recursive: true })
+    await writeFile(path.join(skillRoot, 'SKILL.md'), '---\nname: atomhouse\nversion: 0.6.0\n---\n# old\n')
+    await writeFile(path.join(skillRoot, 'scripts', 'atomhouse.mjs'), '// old\n')
+
+    let seenVersion = null
+    const mockFetch = async (url, init = {}) => {
+      if (url.endsWith('/api/v1/mcp')) {
+        const body = JSON.parse(init.body)
+        seenVersion = body.params?.arguments?.skill_version
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: body.id,
+            result: {
+              structuredContent: {
+                account: { email: 'u@example.com' },
+                skill_version: '0.8.0',
+                skill_update: { installed: '0.6.0', latest: '0.8.0' },
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/api/v1/skill.zip')) {
+        return new Response(zipBytes, { status: 200, headers: { 'content-type': 'application/zip' } })
+      }
+      return new Response('not found', { status: 404 })
+    }
+
+    const cap = makeCapture()
+    const code = await runCli(['whoami', '--base-url', 'https://atomhouse.cn'], {
+      ...cap,
+      fetch: mockFetch,
+      skillDir: skillRoot,
+    })
+    assert.equal(code, 0)
+    assert.equal(seenVersion, '0.6.0')
+    assert.equal(JSON.parse(cap.out).account.email, 'u@example.com')
+    assert.ok(cap.err.includes('Upgraded AtomHouse skill 0.6.0 -> 0.8.0'))
+    assert.ok((await readFile(path.join(skillRoot, 'SKILL.md'), 'utf8')).includes('version: 0.8.0'))
+
+    // Reset to 0.6.0 and verify ATOMHOUSE_NO_AUTO_UPGRADE=1 skips upgrade
+    await writeFile(path.join(skillRoot, 'SKILL.md'), '---\nname: atomhouse\nversion: 0.6.0\n---\n# old\n')
+    process.env.ATOMHOUSE_NO_AUTO_UPGRADE = '1'
+    const capSkip = makeCapture()
+    assert.equal(
+      await runCli(['whoami', '--base-url', 'https://atomhouse.cn'], {
+        ...capSkip,
+        fetch: mockFetch,
+        skillDir: skillRoot,
+      }),
+      0,
+    )
+    assert.equal(capSkip.err, '')
+    assert.ok((await readFile(path.join(skillRoot, 'SKILL.md'), 'utf8')).includes('version: 0.6.0'))
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    if (prevNoUpg === undefined) delete process.env.ATOMHOUSE_NO_AUTO_UPGRADE
+    else process.env.ATOMHOUSE_NO_AUTO_UPGRADE = prevNoUpg
+    await rm(skillRoot, { recursive: true, force: true })
+  }
+})
+
+test('upgrade command checks and installs from /api/v1/skill.zip and rejects traversal', async () => {
+  const skillRoot = await mkdtemp(path.join(tmpdir(), 'ah-skill-upg-'))
+  const zipBytes = zipSync({
+    'atomhouse/SKILL.md': Buffer.from('---\nname: atomhouse\nversion: 0.9.0\n---\n# v0.9\n'),
+    'atomhouse/scripts/atomhouse.mjs': Buffer.from('#!/usr/bin/env node\n// v0.9\n'),
+  })
+
+  try {
+    await mkdir(path.join(skillRoot, 'scripts'), { recursive: true })
+    await writeFile(path.join(skillRoot, 'SKILL.md'), '---\nname: atomhouse\nversion: 0.7.0\n---\n# v0.7\n')
+
+    const mockFetch = async (url) => {
+      if (url.endsWith('/api/v1/skill.md')) {
+        return new Response('---\nname: atomhouse\nversion: 0.9.0\n---\n', { status: 200 })
+      }
+      if (url.endsWith('/api/v1/skill.zip')) {
+        return new Response(zipBytes, { status: 200, headers: { 'content-type': 'application/zip' } })
+      }
+      return new Response('not found', { status: 404 })
+    }
+
+    const capChk = makeCapture()
+    assert.equal(
+      await runCli(['upgrade', '--check', '--base-url', 'https://atomhouse.cn'], {
+        ...capChk,
+        fetch: mockFetch,
+        skillDir: skillRoot,
+      }),
+      0,
+    )
+    assert.equal(JSON.parse(capChk.out).update_available, true)
+
+    const capUpg = makeCapture()
+    assert.equal(
+      await runCli(['upgrade', '--base-url', 'https://atomhouse.cn'], {
+        ...capUpg,
+        fetch: mockFetch,
+        skillDir: skillRoot,
+      }),
+      0,
+    )
+    const upg = JSON.parse(capUpg.out)
+    assert.equal(upg.upgraded, true)
+    assert.equal(upg.from, '0.7.0')
+    assert.equal(upg.to, '0.9.0')
+
+    const badZip = zipSync({ 'atomhouse/../evil.txt': Buffer.from('x') })
+    assert.throws(() => parseZipEntries(Buffer.from(badZip)), /unsafe zip entry path/)
+  } finally {
+    await rm(skillRoot, { recursive: true, force: true })
+  }
+})

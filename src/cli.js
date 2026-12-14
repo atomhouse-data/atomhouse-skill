@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline/promises'
 import { unzipSync } from 'fflate'
 import { resolveTarget, targetNames, writeGenericEntry } from './targets.js'
 import { credentialPath, readToken, removeToken, saveToken } from './credentials.js'
+import { runCli as runBundledCli } from '../skill/scripts/atomhouse.mjs'
 
 const help = `atomhouse-skill — install the AtomHouse skill
 
@@ -30,7 +31,7 @@ Options:
 With no --target/--dir, an interactive terminal asks which agent you are installing for.
 Non-interactive installs and --yes default to --target claude; scripts should pass --target.
 Other filesystem agents: use --target generic --dir /path/to/skills.
-Token commands store credentials under ~/.config/atomhouse/credentials/, mode 600.
+Token commands store credentials under ~/.atomhouse_cfg/credentials/, mode 600.
 
 \`doctor\` checks the installed skill, the AtomHouse health endpoint, and whether
 $ATOMHOUSE_TOKEN can read /auth/me. It never prints the token.
@@ -361,7 +362,25 @@ async function list(args) {
   else console.log(`Skills in ${root}:\n${skills.map((name) => `  ${name}`).join('\n')}`)
 }
 
+const DELEGATED_CLI_COMMANDS = new Set([
+  'claim',
+  'whoami',
+  'workspace',
+  'app',
+  'table',
+  'sql',
+  'object',
+  'site',
+  'fn',
+  'release',
+])
+
 export async function main(argv) {
+  if (argv[0] && DELEGATED_CLI_COMMANDS.has(argv[0])) {
+    const code = await runBundledCli(argv)
+    if (code && !process.exitCode) process.exitCode = code
+    return
+  }
   const args = parseArgs(argv)
   if (args.command === 'help') {
     console.log(help)

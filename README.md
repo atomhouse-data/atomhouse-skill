@@ -106,7 +106,7 @@ npx atomhouse-skill login
 
 It prints a link and a short code, opens the platform's device approval, waits
 for you to approve it, and stores the token under
-`~/.config/atomhouse/credentials/` with mode 600. The token is never printed.
+`~/.atomhouse_cfg/credentials/` with mode 600. The token is never printed.
 
 For the international service:
 
@@ -184,7 +184,7 @@ A pure MCP agent does not need the files at all: point it at
 Tokens are not stored in the skill directory. Use a secret store when possible, or:
 
 ```bash
-# Store a token in ~/.config/atomhouse/credentials/<account>.token, mode 600
+# Store a token in ~/.atomhouse_cfg/credentials/<account>.token, mode 600
 ATOMHOUSE_TOKEN=... npx atomhouse-skill token set --account me@example.com
 
 npx atomhouse-skill token path --account me@example.com

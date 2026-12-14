@@ -1,0 +1,1339 @@
+#!/usr/bin/env node
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'fs/promises'
+import { existsSync, realpathSync } from 'fs'
+import * as http from 'http'
+import * as https from 'https'
+import { homedir } from 'os'
+import path from 'path'
+import readline from 'readline'
+import { fileURLToPath, pathToFileURL } from 'url'
+import { inflateRawSync } from 'zlib'
+
+const DEFAULT_BASE_URL = 'https://atomhouse.cn'
+
+const HELP = `atomhouse — AtomHouse CLI
+
+Auth:
+  node scripts/atomhouse.mjs login        [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs claim        <code> [--wait] [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs whoami       [--no-upgrade] [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs upgrade      [--check] [--force] [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs capabilities [--json] [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs token        <set|path|clear> [--account NAME]
+
+Resources:
+  workspace  info | query <sql> | test-account <borrow|return> | member <add|remove>
+  app        create <name> | update | ai <get|set> | access <request|list|review> | role <list|set|assign|revoke>
+  table      list | describe <t> | create <t> | drop <t> | read <t> | insert <t> | update <t> | delete <t> | model <list|create>
+  sql        <query>
+  object     list | get <key> | put <key> | delete <key>
+  site       status | publish | unpublish | upload <remote> | origins <set|clear> | connection <list|set|delete> | domain <list|add|verify|delete>
+  fn         list | deploy <name> | test <name> | call <name> | task <start|status> | ai-tool <name> | trigger <list|create|delete>
+  release    list | create | promote <release> | discard <release>
+
+Run \`node scripts/atomhouse.mjs <resource> --help\` for resource-specific flags.
+Scope rules:
+  -w / --workspace  Optional everywhere (defaults to your default workspace; pass -w to switch)
+  -a / --app        Required for all in-app resources (app update/ai/access/role, table, sql, object, site, fn, release)
+                    Omitted for auth commands, workspace *, and app create
+Required args use <...>; optional args use [...].
+Common flags: -w/--workspace SLUG, -a/--app SLUG, -s/--site SLUG, --json JSON, --data-file PATH, --base-url URL, --account NAME
+`
+
+const RESOURCE_HELP = {
+  workspace: `workspace — Workspace commands
+  workspace info                                   Show user, capabilities, apps, and tables
+  workspace query <sql> [-w WS]                    Read-only SQL across all apps in workspace
+  workspace test-account <borrow|return> [-w WS]   Borrow or return the workspace test account
+  workspace member add    <--user-id ID|--atom-id ID|--email E> [--role member|admin] [-w WS]
+  workspace member remove <--user-id ID|--atom-id ID|--email E> [-w WS]`,
+  app: `app — App, AI, access & role commands
+  app create <name> [-w WS] [--slug SLUG] [--description D] [--json/--data-file]  (slug: 1-16 lowercase [a-z0-9], no hyphens)
+  app update -a <app> [--name N] [--description D] [--requests-open true|false]
+  app ai get -a <app>
+  app ai set -a <app> [--provider P] [--model M] [--builtin-tools a,b] [--external-mcp true|false] [--max-steps N] [--json/--data-file]
+  app access request -a <app> [--capability C] [--reason R]
+  app access list -a <app> [--status S]
+  app access review <request-id> -a <app> <--approve|--reject> [--note N]
+  app role list -a <app>
+  app role set <name> -a <app> [--description D] [--json/--data-file]
+  app role assign <role> -a <app> <--user-id ID | --atom-id ID | --email EMAIL>
+  app role revoke        -a <app> <--user-id ID | --atom-id ID | --email EMAIL>`,
+  table: `table — Table, rows & model commands
+  table list -a <app>
+  table describe <table> -a <app>
+  table create <table> -a <app> <--columns '<json>' | --json/--data-file> [--primary-key c1,c2]
+  table drop <table> -a <app> --confirm <table>
+  table read <table> -a <app> [--limit N] [--offset N] [--count] [--filters '<json>'] [--sort '<json>']
+  table insert <table> -a <app> <--json '<rows>' | --data-file PATH>
+  table update <table> -a <app> <--updates '<json>' | --json '<updates>' | --data-file PATH>
+  table delete <table> -a <app> <--keys '<json>' | --json '<keys>' | --data-file PATH>
+  table model list -a <app>
+  table model create <name> -a <app> --sql '<SELECT ...>' [--description D] [--sources t1,t2]`,
+  sql: `sql — Run SQL (SELECT / DDL) against an app schema
+  sql "<query>" -a <app>`,
+  object: `object — Private object storage commands
+  object list -a <app> [--prefix P] [--limit N]
+  object get <key> -a <app> [--encoding utf-8|base64] [--out PATH]
+  object put <key> -a <app> <--file PATH | --content TEXT> [--encoding E] [--content-type CT]
+  object delete <key> -a <app>`,
+  site: `site — Static site, connections & custom domains
+  site status -a <app> [-s SITE]
+  site publish -a <app> [--slug S] [--title T] [--index-file index.html]
+  site unpublish -a <app> [-s SITE]
+  site upload <remote-path> -a <app> [-s SITE] <--file PATH | --content TEXT> [--encoding E] [--release R]
+  site origins set <origin1,origin2> -a <app> [-s SITE]
+  site origins clear -a <app> [-s SITE]
+  site connection list -a <app> [-s SITE]
+  site connection set <name> -a <app> [-s SITE] --url URL [--auth-type T] [--auth-key K] [--auth-secret-env VAR | --auth-secret S] [--methods GET,POST] [--timeout-ms N] [--enable|--disable]
+  site connection delete <name> -a <app> [-s SITE]
+  site domain list -a <app> [-s SITE]
+  site domain add <domain> -a <app> [-s SITE] [--icp NOTE]
+  site domain verify <domain> -a <app> [-s SITE]
+  site domain delete <domain> -a <app> [-s SITE]`,
+  fn: `fn — JS functions, AI tools & triggers
+  fn list -a <app> [--release R]
+  fn deploy <name> -a <app> <--file JS | --source CODE> [--description D] [--method get|post|any] [--timeout-ms N] [--ai-tool|--no-ai-tool] [--release R]
+  fn test <name> -a <app> [--file JS | --source CODE] [--method GET|POST] [--body '<json>'] [--query '<json>']
+  fn call <name> -a <app> [--method GET|POST] [--body '<json>'] [--query '<json>']
+  fn task start <name> -a <app> [--method GET|POST] [--body '<json>'] [--query '<json>']
+  fn task status <task-id> [-w WS]
+  fn ai-tool <name> -a <app> <--enable|--disable> [--description D] [--schema '<json-str>']
+  fn trigger list <fn-name> -a <app>
+  fn trigger create <fn-name> -a <app> --kind <schedule|calendar|table_change> [--interval-secs N] [--at HH:MM] [--weekday N] [--month-day N] [--table T] [--events <insert|update|delete|any>]
+  fn trigger delete <fn-name> <trigger-id> -a <app>`,
+  release: `release — App release versions
+  release list -a <app>
+  release create -a <app> [--note NOTE]
+  release promote <release> -a <app>
+  release discard <release> -a <app>`,
+}
+
+export function configRoot() {
+  return process.env.ATOMHOUSE_CONFIG_DIR || path.join(homedir(), '.atomhouse_cfg')
+}
+
+export function credentialPath(account = 'default') {
+  const safe = String(account || 'default').replace(/[^a-zA-Z0-9._@-]/g, '_')
+  return path.join(configRoot(), 'credentials', `${safe}.token`)
+}
+
+function configJsonPath() {
+  return path.join(configRoot(), 'config.json')
+}
+
+async function readConfigMap() {
+  try {
+    const raw = await readFile(configJsonPath(), 'utf8')
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function normalizeBaseUrl(url, allowInsecureHttp = false) {
+  const raw = String(url || DEFAULT_BASE_URL).trim().replace(/\/+$/, '')
+  let parsed
+  try {
+    parsed = new URL(raw)
+  } catch {
+    throw new Error(`invalid --base-url "${raw}"`)
+  }
+  const isLoopback = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(parsed.hostname.toLowerCase())
+  if (parsed.protocol === 'http:' && !isLoopback && !allowInsecureHttp) {
+    throw new Error(`refusing plaintext http:// for non-local host "${parsed.hostname}" (use https:// or --allow-insecure-http)`)
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`unsupported protocol "${parsed.protocol}" in --base-url`)
+  }
+  return raw
+}
+
+async function writeAccountBaseUrl(account, baseUrl, allowInsecureHttp = false) {
+  const normalized = normalizeBaseUrl(baseUrl, allowInsecureHttp)
+  const origin = new URL(normalized).origin
+  const cfg = await readConfigMap()
+  if (!cfg.accounts || typeof cfg.accounts !== 'object') cfg.accounts = {}
+  cfg.accounts[account] = { ...(cfg.accounts[account] || {}), baseUrl: normalized, origin }
+  await mkdir(configRoot(), { recursive: true, mode: 0o700 })
+  await writeFile(configJsonPath(), JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 })
+  await chmod(configJsonPath(), 0o600).catch(() => {})
+}
+
+async function resolveBaseUrl({ baseUrl, account = 'default', allowInsecureHttp = false }) {
+  const cfg = await readConfigMap()
+  const savedUrl = cfg.accounts?.[account]?.baseUrl
+  const savedOrigin = cfg.accounts?.[account]?.origin || (savedUrl ? new URL(savedUrl).origin : undefined)
+  const chosen = baseUrl || process.env.ATOMHOUSE_BASE_URL || savedUrl || DEFAULT_BASE_URL
+  const normalized = normalizeBaseUrl(chosen, allowInsecureHttp)
+  return { baseUrl: normalized, targetOrigin: new URL(normalized).origin, savedOrigin }
+}
+
+async function saveToken(token, { account = 'default' } = {}) {
+  const value = String(token || '').trim()
+  if (!value) throw new Error('token is empty')
+  const file = credentialPath(account)
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+  await chmod(path.dirname(file), 0o700).catch(() => {})
+  await writeFile(file, value + '\n', { mode: 0o600 })
+  await chmod(file, 0o600).catch(() => {})
+  return file
+}
+
+async function readToken({ account = 'default' } = {}) {
+  if (process.env.ATOMHOUSE_TOKEN) return process.env.ATOMHOUSE_TOKEN.trim()
+  try {
+    return (await readFile(credentialPath(account), 'utf8')).trim()
+  } catch {
+    return ''
+  }
+}
+
+async function removeToken({ account = 'default' } = {}) {
+  await unlink(credentialPath(account)).catch(() => {})
+}
+
+function promptQuestion(stdin, stderr, label) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: stdin, output: stderr })
+    rl.question(label, (answer) => {
+      rl.close()
+      resolve(answer)
+    })
+  })
+}
+
+function selfScriptArg() {
+  if (!process.argv[1]) return 'scripts/atomhouse.mjs'
+  const rel = path.relative(process.cwd(), process.argv[1])
+  return rel && !rel.startsWith('..') ? rel : process.argv[1]
+}
+
+async function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+function parseBool(v) {
+  const s = String(v).trim().toLowerCase()
+  if (s === 'true' || s === '1' || s === 'yes') return true
+  if (s === 'false' || s === '0' || s === 'no') return false
+  throw new Error(`invalid boolean "${v}"`)
+}
+
+function parseJsonArg(v, label) {
+  try {
+    return JSON.parse(v)
+  } catch (e) {
+    throw new Error(`invalid JSON for ${label}: ${e.message}`)
+  }
+}
+
+function parseCsv(v) {
+  return String(v).split(',').map((s) => s.trim()).filter(Boolean)
+}
+
+function parseNumFlag(v, key) {
+  const n = Number(v)
+  if (!Number.isFinite(n)) throw new Error(`invalid number for ${key}: "${v}"`)
+  return n
+}
+
+function parseFlags(argv) {
+  const positionals = []
+  const opts = { jsonFlag: undefined, wait: false, count: false, allowInsecureHttp: false }
+  const valFlags = {
+    '-w': 'workspace', '--workspace': 'workspace',
+    '-a': 'app', '--app': 'app',
+    '-s': 'site', '--site': 'site',
+    '--slug': 'slug', '--name': 'name', '--title': 'title', '--index-file': 'indexFile', '--release': 'release',
+    '--description': 'description', '--desc': 'description',
+    '--note': 'note', '--reason': 'reason', '--capability': 'capability', '--status': 'status',
+    '--icp': 'icpNote', '--confirm': 'confirm',
+    '--prefix': 'prefix', '--content-type': 'contentType', '--content': 'content',
+    '--encoding': 'encoding', '--out': 'outFile',
+    '--method': 'method', '--sql': 'sql', '--source': 'source', '--schema': 'schema',
+    '--user-id': 'userId', '--atom-id': 'atomId', '--email': 'email', '--role': 'role',
+    '--url': 'url', '--auth-type': 'authType', '--auth-key': 'authKey', '--auth-secret': 'authSecret',
+    '--auth-secret-env': 'authSecretEnv',
+    '--methods': 'methods', '--builtin-tools': 'builtinTools',
+    '--provider': 'provider', '--model': 'model',
+    '--kind': 'kind', '--at': 'at', '--table': 'table', '--events': 'events',
+    '-f': 'file', '--file': 'file', '--data-file': 'dataFile', '--json': 'jsonFlag',
+    '--base-url': 'baseUrl', '--account': 'account',
+  }
+  const numFlags = {
+    '--limit': 'limit', '--offset': 'offset', '--timeout-ms': 'timeoutMs',
+    '--max-steps': 'maxSteps', '--interval-secs': 'intervalSecs',
+    '--weekday': 'weekday', '--month-day': 'monthDay',
+  }
+  const jsonFlags = {
+    '--filters': 'filters', '--sort': 'sort', '--columns': 'columns',
+    '--updates': 'updates', '--keys': 'keys', '--body': 'body', '--query': 'query',
+  }
+  const csvFlags = { '--primary-key': 'primaryKey', '--sources': 'sources' }
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    const eq = a.indexOf('=')
+    const key = eq > 0 ? a.slice(0, eq) : a
+    const take = () => {
+      if (eq > 0) return a.slice(eq + 1)
+      if (i + 1 >= argv.length) throw new Error(`${key} needs a value`)
+      return argv[++i]
+    }
+    if (a === '-h' || a === '--help') opts.help = true
+    else if (a === '--wait') opts.wait = true
+    else if (a === '--check') opts.check = true
+    else if (a === '--force') opts.force = true
+    else if (a === '--no-upgrade') opts.noUpgrade = true
+    else if (a === '--count') opts.count = true
+    else if (a === '--allow-insecure-http') opts.allowInsecureHttp = true
+    else if (a === '--approve') opts.decision = 'approve'
+    else if (a === '--reject') opts.decision = 'reject'
+    else if (a === '--enable') opts.enabledFlag = true
+    else if (a === '--disable') opts.enabledFlag = false
+    else if (a === '--ai-tool') opts.aiToolFlag = true
+    else if (a === '--no-ai-tool') opts.aiToolFlag = false
+    else if (key === '--external-mcp') opts.externalMcp = parseBool(take())
+    else if (key === '--requests-open') opts.requestsOpen = parseBool(take())
+    else if (valFlags[key]) opts[valFlags[key]] = take()
+    else if (numFlags[key]) opts[numFlags[key]] = parseNumFlag(take(), key)
+    else if (jsonFlags[key]) opts[jsonFlags[key]] = parseJsonArg(take(), key)
+    else if (csvFlags[key]) opts[csvFlags[key]] = parseCsv(take())
+    else if (a.startsWith('-')) throw new Error(`unknown option: ${a}`)
+    else positionals.push(a)
+  }
+  return { positionals, opts }
+}
+
+async function readExtraJson(opts, stdinStream) {
+  if (opts.dataFile) {
+    const raw = await readFile(path.resolve(opts.dataFile), 'utf8')
+    return raw.trim() ? JSON.parse(raw) : {}
+  }
+  if (opts.jsonFlag === '-') {
+    if (!stdinStream) return {}
+    const chunks = []
+    for await (const c of stdinStream) chunks.push(c)
+    const raw = Buffer.concat(chunks).toString('utf8').trim()
+    return raw ? JSON.parse(raw) : {}
+  }
+  if (opts.jsonFlag !== undefined) {
+    return opts.jsonFlag.trim() ? JSON.parse(opts.jsonFlag) : {}
+  }
+  return {}
+}
+
+const MAX_FILE_BYTES = 25 * 1024 * 1024
+
+function normalizeEncoding(enc) {
+  if (!enc) return undefined
+  const low = String(enc).trim().toLowerCase()
+  return low === 'utf-8' ? 'utf8' : low
+}
+
+async function readFileContent(filePath, explicitEncoding) {
+  const buf = await readFile(path.resolve(filePath))
+  if (buf.byteLength > MAX_FILE_BYTES) {
+    throw new Error(`file "${filePath}" exceeds 25 MB limit (${buf.byteLength} bytes)`)
+  }
+  const forced = normalizeEncoding(explicitEncoding)
+  if (forced === 'base64') return { content: buf.toString('base64'), encoding: 'base64' }
+  if (forced === 'utf8') return { content: buf.toString('utf8'), encoding: 'utf8' }
+  if (forced) return { content: buf.toString('utf8'), encoding: forced }
+  if (buf.includes(0)) return { content: buf.toString('base64'), encoding: 'base64' }
+  const text = buf.toString('utf8')
+  if (Buffer.from(text, 'utf8').equals(buf)) return { content: text, encoding: 'utf8' }
+  return { content: buf.toString('base64'), encoding: 'base64' }
+}
+
+async function readUploadContent(opts, extra, label) {
+  const enc = normalizeEncoding(opts.encoding)
+  if (opts.file) return readFileContent(opts.file, enc)
+  if (opts.content !== undefined) return { content: opts.content, ...(enc ? { encoding: enc } : {}) }
+  if (extra.content !== undefined) return enc ? { encoding: enc } : {}
+  throw new Error(`${label} requires --file <path> or --content <text>`)
+}
+
+function userSelectorArgs(opts, extra, label) {
+  if (!opts.userId && !opts.atomId && !opts.email && !extra.user_id && !extra.atom_id && !extra.email) {
+    throw new Error(`${label} requires one of --user-id, --atom-id, or --email`)
+  }
+  return {
+    ...(opts.userId ? { user_id: opts.userId } : {}),
+    ...(opts.atomId ? { atom_id: opts.atomId } : {}),
+    ...(opts.email ? { email: opts.email } : {}),
+  }
+}
+
+function requireVal(val, label) {
+  if (val === undefined || val === null || String(val).trim() === '') {
+    throw new Error(`missing required ${label}`)
+  }
+  return val
+}
+
+function nativeRequest(urlStr, { method = 'GET', headers = {}, body, timeoutMs = 60_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr)
+    const mod = u.protocol === 'https:' ? https : http
+    const req = mod.request(
+      u,
+      { method, headers },
+      (res) => {
+        const chunks = []
+        res.on('data', (c) => chunks.push(c))
+        res.on('end', () => {
+          const buf = Buffer.concat(chunks)
+          const status = res.statusCode || 0
+          resolve({
+            ok: status >= 200 && status < 300,
+            status,
+            headers: {
+              get(name) {
+                const v = res.headers[String(name).toLowerCase()]
+                return Array.isArray(v) ? v.join(', ') : (v ?? null)
+              },
+            },
+            text: async () => buf.toString('utf8'),
+            arrayBuffer: async () => buf,
+          })
+        })
+      },
+    )
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`request timed out after ${timeoutMs}ms`))
+    })
+    req.on('error', reject)
+    if (body !== undefined) req.write(body)
+    req.end()
+  })
+}
+
+async function doHttp(fetchImpl, url, init = {}, timeoutMs = 60_000) {
+  if (typeof fetchImpl !== 'function') {
+    return nativeRequest(url, { ...init, timeoutMs })
+  }
+  const hasAbort = typeof AbortController === 'function'
+  const controller = hasAbort ? new AbortController() : null
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
+  try {
+    return await fetchImpl(url, controller ? { ...init, signal: controller.signal } : init)
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+async function fetchJson(fetchImpl, url, init = {}) {
+  const res = await doHttp(fetchImpl, url, init, 60_000)
+  const text = await res.text()
+  let parsed = null
+  if (text.trim()) {
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = { raw: text }
+    }
+  }
+  if (!res.ok) {
+    const msg = parsed?.error?.message || parsed?.message || parsed?.error || text || `HTTP ${res.status}`
+    const err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg))
+    err.status = res.status
+    err.body = parsed
+    throw err
+  }
+  return parsed
+}
+
+async function mcpRequest(fetchImpl, baseUrl, token, method, params = {}) {
+  const res = await doHttp(
+    fetchImpl,
+    `${baseUrl}/api/v1/mcp`,
+    {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    },
+    60_000,
+  )
+  const raw = await res.text()
+  const ct = (res.headers.get('content-type') || '').toLowerCase()
+  let payload = null
+  if (ct.includes('text/event-stream')) {
+    const dataLines = raw
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).trim())
+      .filter((l) => l && l !== '[DONE]')
+    if (dataLines.length > 0) payload = JSON.parse(dataLines[dataLines.length - 1])
+  } else if (raw.trim()) {
+    payload = JSON.parse(raw)
+  }
+  if (!res.ok) {
+    const msg = payload?.error?.message || raw || `HTTP ${res.status}`
+    throw new Error(`MCP error (${res.status}): ${msg}`)
+  }
+  if (payload?.error) {
+    throw new Error(`MCP error: ${payload.error.message || JSON.stringify(payload.error)}`)
+  }
+  return payload?.result
+}
+
+async function mcpCall(fetchImpl, baseUrl, token, name, args = {}) {
+  const result = await mcpRequest(fetchImpl, baseUrl, token, 'tools/call', { name, arguments: args })
+  if (result?.isError) {
+    throw new Error(formatToolOutput(result))
+  }
+  return result
+}
+
+async function mcpToolsList(fetchImpl, baseUrl, token) {
+  return mcpRequest(fetchImpl, baseUrl, token, 'tools/list', {})
+}
+
+function formatToolOutput(result) {
+  if (!result || typeof result !== 'object') return String(result ?? '')
+  if (result.structuredContent !== undefined) {
+    return JSON.stringify(result.structuredContent, null, 2)
+  }
+  const content = Array.isArray(result.content) ? result.content : []
+  const text = content
+    .filter((p) => p && p.type === 'text' && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n')
+  return text || JSON.stringify(result, null, 2)
+}
+
+function withScope(baseArgs, opts) {
+  const out = { ...baseArgs }
+  if (opts.workspace && out.workspace === undefined) out.workspace = opts.workspace
+  if (opts.app && out.app === undefined) out.app = opts.app
+  if (opts.site && out.site === undefined) out.site = opts.site
+  return out
+}
+
+async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion } = {}) {
+  const cmd = positionals[0]
+  const sub = positionals[1]
+  const sub2 = positionals[2]
+  const extra = await readExtraJson(opts, stdinStream)
+  const merge = (obj) => withScope({ ...(Array.isArray(extra) ? {} : extra), ...obj }, opts)
+
+  if (cmd === 'whoami') {
+    return { tool: 'bootstrap', args: merge(skillVersion ? { skill_version: skillVersion } : {}) }
+  }
+
+  if (cmd === 'workspace') {
+    if (sub === 'info') {
+      return { tool: 'bootstrap', args: merge(skillVersion ? { skill_version: skillVersion } : {}) }
+    }
+    if (sub === 'query') {
+      return { tool: 'query_workspace', args: merge({ sql: requireVal(sub2 || opts.sql || extra.sql, '<sql>') }) }
+    }
+    if (sub === 'test-account') {
+      if (sub2 === 'borrow') return { tool: 'test_account', args: merge({}) }
+      if (sub2 === 'return') return { tool: 'return_test_account', args: merge({}) }
+      throw new Error('usage: workspace test-account <borrow|return> [-w WS]')
+    }
+    if (sub === 'member') {
+      if (sub2 === 'add') {
+        return {
+          tool: 'add_member',
+          args: merge({
+            ...userSelectorArgs(opts, extra, 'workspace member add'),
+            ...(opts.role ? { role: opts.role } : {}),
+          }),
+        }
+      }
+      if (sub2 === 'remove') {
+        return {
+          tool: 'remove_member',
+          args: merge(userSelectorArgs(opts, extra, 'workspace member remove')),
+        }
+      }
+      throw new Error('usage: workspace member <add|remove> <--user-id ID|--atom-id ID|--email EMAIL> [-w WS]')
+    }
+    throw new Error('usage: workspace <info|query <sql>|test-account <borrow|return>|member <add|remove>>')
+  }
+
+  if (cmd === 'app') {
+    if (sub === 'create') {
+      const rawName = sub2 || opts.name || extra.name
+      const rawSlug = opts.slug || extra.slug
+      const derivedSlug = rawSlug || (rawName
+        ? String(rawName).toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 16)
+        : undefined)
+      if (rawName && !derivedSlug) {
+        throw new Error(`cannot derive slug from "${rawName}"; pass --slug <1-16 lowercase [a-z0-9]>`)
+      }
+      const finalName = requireVal(rawName || rawSlug, '<name> (or --slug)')
+      return {
+        tool: 'create_app',
+        args: merge({
+          name: finalName,
+          slug: requireVal(derivedSlug, '--slug'),
+          ...(opts.description !== undefined ? { description: opts.description } : {}),
+          ...(opts.workspace ? { workspace: opts.workspace } : {}),
+        }),
+      }
+    }
+    if (sub === 'update') {
+      const app = requireVal(opts.app || extra.app, '-a/--app')
+      return {
+        tool: 'update_app',
+        args: merge({
+          app,
+          ...(opts.name !== undefined ? { name: opts.name } : {}),
+          ...(opts.description !== undefined ? { description: opts.description } : {}),
+          ...(opts.requestsOpen !== undefined ? { requests_open: opts.requestsOpen } : {}),
+        }),
+      }
+    }
+    if (sub === 'ai') {
+      const app = requireVal(opts.app || extra.app, '--app')
+      if (sub2 === 'get') return { tool: 'get_app_ai_config', args: merge({ app }) }
+      if (sub2 === 'set') {
+        return {
+          tool: 'set_app_ai_config',
+          args: merge({
+            app,
+            ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
+            ...(opts.model !== undefined ? { model: opts.model } : {}),
+            ...(opts.builtinTools !== undefined ? { builtin_tools: parseCsv(opts.builtinTools) } : {}),
+            ...(opts.externalMcp !== undefined ? { external_mcp_enabled: opts.externalMcp } : {}),
+            ...(opts.maxSteps !== undefined ? { agent_max_steps: opts.maxSteps } : {}),
+          }),
+        }
+      }
+      throw new Error('usage: app ai <get|set> --app <app>')
+    }
+    if (sub === 'access') {
+      const app = requireVal(opts.app || extra.app, '--app')
+      if (sub2 === 'request') {
+        const reason = opts.reason ?? opts.note
+        return {
+          tool: 'request_app_access',
+          args: merge({
+            app,
+            ...(opts.capability !== undefined ? { capability: opts.capability } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+          }),
+        }
+      }
+      if (sub2 === 'list') return { tool: 'list_access_requests', args: merge({ app, ...(opts.status ? { status: opts.status } : {}) }) }
+      if (sub2 === 'review') {
+        const requestId = requireVal(positionals[3] || extra.request_id, '<request-id>')
+        const decision = requireVal(opts.decision || extra.decision, '--approve or --reject')
+        return {
+          tool: 'review_access_request',
+          args: merge({ app, request_id: requestId, decision, ...(opts.note ? { note: opts.note } : {}) }),
+        }
+      }
+      throw new Error('usage: app access <request|list|review> --app <app>')
+    }
+    if (sub === 'role') {
+      const app = requireVal(opts.app || extra.app, '--app')
+      if (sub2 === 'list') return { tool: 'list_app_roles', args: merge({ app }) }
+      if (sub2 === 'set') {
+        const name = requireVal(positionals[3] || extra.name, '<name>')
+        return {
+          tool: 'set_app_role',
+          args: merge({ app, name, ...(opts.description !== undefined ? { description: opts.description } : {}) }),
+        }
+      }
+      if (sub2 === 'assign') {
+        const role = requireVal(positionals[3] || extra.role, '<role>')
+        return {
+          tool: 'assign_app_role',
+          args: merge({
+            app,
+            role,
+            ...userSelectorArgs(opts, extra, 'app role assign'),
+          }),
+        }
+      }
+      if (sub2 === 'revoke') {
+        return {
+          tool: 'revoke_app_role',
+          args: merge({
+            app,
+            ...userSelectorArgs(opts, extra, 'app role revoke'),
+          }),
+        }
+      }
+      throw new Error('usage: app role <list|set|assign|revoke> --app <app>')
+    }
+    throw new Error('usage: app <create|update|ai|access|role>')
+  }
+
+  if (cmd === 'table') {
+    const app = requireVal(opts.app || extra.app, '--app')
+    if (sub === 'list') return { tool: 'list_tables', args: merge({ app }) }
+    if (sub === 'describe') return { tool: 'describe_table', args: merge({ app, table: requireVal(sub2 || extra.table, '<table>') }) }
+    if (sub === 'create') {
+      const columns = opts.columns ?? extra.columns
+      requireVal(columns, '--columns (or --json/--data-file)')
+      return {
+        tool: 'create_table',
+        args: merge({
+          app,
+          table: requireVal(sub2 || extra.table, '<table>'),
+          columns,
+          ...(opts.primaryKey !== undefined ? { primary_key: opts.primaryKey } : {}),
+        }),
+      }
+    }
+    if (sub === 'drop') {
+      const table = requireVal(sub2 || extra.table, '<table>')
+      return { tool: 'drop_table', args: merge({ app, table, confirm: requireVal(opts.confirm || extra.confirm, '--confirm <table>') }) }
+    }
+    if (sub === 'read') {
+      return {
+        tool: 'read_rows',
+        args: merge({
+          app,
+          table: requireVal(sub2 || extra.table, '<table>'),
+          ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+          ...(opts.offset !== undefined ? { offset: opts.offset } : {}),
+          ...(opts.count ? { count: true } : {}),
+          ...(opts.filters !== undefined ? { filters: opts.filters } : {}),
+          ...(opts.sort !== undefined ? { sort: opts.sort } : {}),
+        }),
+      }
+    }
+    if (sub === 'insert') {
+      const table = requireVal(sub2 || extra.table, '<table>')
+      const rows = Array.isArray(extra) ? extra : extra.rows
+      if (!Array.isArray(rows) || rows.length === 0) throw new Error('table insert requires non-empty rows via --json or --data-file')
+      return { tool: 'insert_rows', args: withScope({ ...(Array.isArray(extra) ? {} : extra), app, table, rows }, opts) }
+    }
+    if (sub === 'update') {
+      const table = requireVal(sub2 || extra.table, '<table>')
+      const updates = opts.updates ?? (Array.isArray(extra) ? extra : extra.updates)
+      if (!Array.isArray(updates) || updates.length === 0) throw new Error('table update requires --updates or --json array')
+      return { tool: 'update_rows', args: withScope({ ...(Array.isArray(extra) ? {} : extra), app, table, updates }, opts) }
+    }
+    if (sub === 'delete') {
+      const table = requireVal(sub2 || extra.table, '<table>')
+      const keys = opts.keys ?? (Array.isArray(extra) ? extra : extra.keys)
+      if (!Array.isArray(keys) || keys.length === 0) throw new Error('table delete requires --keys or --json array')
+      return { tool: 'delete_rows', args: withScope({ ...(Array.isArray(extra) ? {} : extra), app, table, keys }, opts) }
+    }
+    if (sub === 'model') {
+      if (sub2 === 'list') return { tool: 'list_models', args: merge({ app }) }
+      if (sub2 === 'create') {
+        const name = requireVal(positionals[3] || extra.name, '<model-name>')
+        const definition = requireVal(opts.sql || extra.definition, '--sql <select-sql>')
+        return {
+          tool: 'create_model',
+          args: merge({
+            app,
+            name,
+            definition,
+            ...(opts.description !== undefined ? { description: opts.description } : {}),
+            ...(opts.sources !== undefined ? { sources: opts.sources } : {}),
+          }),
+        }
+      }
+      throw new Error('usage: table model <list|create> --app <app>')
+    }
+    throw new Error('usage: table <list|describe|create|drop|read|insert|update|delete|model> --app <app>')
+  }
+
+  if (cmd === 'sql') {
+    const app = requireVal(opts.app || extra.app, '--app')
+    const sql = requireVal(sub || opts.sql || extra.sql, '<sql>')
+    return { tool: 'query', args: merge({ app, sql }) }
+  }
+
+  if (cmd === 'object') {
+    const app = requireVal(opts.app || extra.app, '--app')
+    if (sub === 'list') {
+      return {
+        tool: 'list_objects',
+        args: merge({
+          app,
+          ...(opts.prefix !== undefined ? { prefix: opts.prefix } : {}),
+          ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+        }),
+      }
+    }
+    if (sub === 'get') {
+      return {
+        tool: 'get_object',
+        args: merge({
+          app,
+          key: requireVal(sub2 || extra.key, '<key>'),
+          ...(opts.encoding ? { encoding: opts.encoding } : {}),
+        }),
+      }
+    }
+    if (sub === 'delete') return { tool: 'delete_object', args: merge({ app, key: requireVal(sub2 || extra.key, '<key>') }) }
+    if (sub === 'put') {
+      const key = requireVal(sub2 || extra.key, '<key>')
+      const contentArgs = await readUploadContent(opts, extra, 'object put')
+      return {
+        tool: 'put_object',
+        args: merge({
+          app,
+          key,
+          ...contentArgs,
+          ...(opts.contentType ? { content_type: opts.contentType } : {}),
+        }),
+      }
+    }
+    throw new Error('usage: object <list|get|put|delete> --app <app>')
+  }
+
+  if (cmd === 'site') {
+    const app = requireVal(opts.app || extra.app, '--app')
+    if (sub === 'status') return { tool: 'site_status', args: merge({ app }) }
+    if (sub === 'publish') {
+      return {
+        tool: 'publish_site',
+        args: merge({
+          app,
+          ...(opts.slug ? { slug: opts.slug } : {}),
+          ...(opts.title ? { title: opts.title } : {}),
+          ...(opts.indexFile ? { index_file: opts.indexFile } : {}),
+        }),
+      }
+    }
+    if (sub === 'unpublish') return { tool: 'unpublish_site', args: merge({ app }) }
+    if (sub === 'upload') {
+      const remotePath = requireVal(sub2 || extra.path, '<remote-path>')
+      const contentArgs = await readUploadContent(opts, extra, 'site upload')
+      return {
+        tool: 'upload_site_file',
+        args: merge({
+          app,
+          path: remotePath,
+          ...contentArgs,
+          ...(opts.release ? { release: opts.release } : {}),
+        }),
+      }
+    }
+    if (sub === 'origins') {
+      if (sub2 === 'set') {
+        const raw = positionals[3]
+        const origins = raw ? parseCsv(raw) : extra.origins
+        if (!Array.isArray(origins)) throw new Error('site origins set requires <origin1,origin2>')
+        return { tool: 'set_site_connect_origins', args: merge({ app, origins }) }
+      }
+      if (sub2 === 'clear') {
+        return { tool: 'set_site_connect_origins', args: merge({ app, origins: [] }) }
+      }
+      throw new Error('usage: site origins <set <origin1,origin2> | clear> --app <app>')
+    }
+    if (sub === 'connection') {
+      if (sub2 === 'list') return { tool: 'list_site_connections', args: merge({ app }) }
+      if (sub2 === 'set') {
+        const base_url = requireVal(opts.url ?? extra.base_url, '--url')
+        let auth_secret = opts.authSecret
+        if (opts.authSecretEnv) {
+          auth_secret = requireVal(process.env[opts.authSecretEnv], `env var ${opts.authSecretEnv}`)
+        }
+        return {
+          tool: 'set_site_connection',
+          args: merge({
+            app,
+            name: requireVal(positionals[3] || extra.name, '<name>'),
+            base_url,
+            ...(opts.authType !== undefined ? { auth_type: opts.authType } : {}),
+            ...(opts.authKey !== undefined ? { auth_key: opts.authKey } : {}),
+            ...(auth_secret !== undefined ? { auth_secret } : {}),
+            ...(opts.methods !== undefined ? { allowed_methods: parseCsv(opts.methods) } : {}),
+            ...(opts.timeoutMs !== undefined ? { timeout_ms: opts.timeoutMs } : {}),
+            ...(opts.enabledFlag !== undefined ? { enabled: opts.enabledFlag } : {}),
+          }),
+        }
+      }
+      if (sub2 === 'delete') return { tool: 'delete_site_connection', args: merge({ app, name: requireVal(positionals[3] || extra.name, '<name>') }) }
+      throw new Error('usage: site connection <list|set|delete> --app <app>')
+    }
+    if (sub === 'domain') {
+      if (sub2 === 'list') return { tool: 'list_site_domains', args: merge({ app }) }
+      if (sub2 === 'add') {
+        return {
+          tool: 'add_site_domain',
+          args: merge({ app, domain: requireVal(positionals[3] || extra.domain, '<domain>'), ...(opts.icpNote ? { icp_note: opts.icpNote } : {}) }),
+        }
+      }
+      if (sub2 === 'verify') return { tool: 'verify_site_domain', args: merge({ app, domain: requireVal(positionals[3] || extra.domain, '<domain>') }) }
+      if (sub2 === 'delete') return { tool: 'delete_site_domain', args: merge({ app, domain: requireVal(positionals[3] || extra.domain, '<domain>') }) }
+      throw new Error('usage: site domain <list|add|verify|delete> --app <app>')
+    }
+    throw new Error('usage: site <status|publish|unpublish|upload|origins|connection|domain> --app <app>')
+  }
+
+  if (cmd === 'fn') {
+    if (sub === 'task') {
+      if (sub2 === 'start') {
+        const app = requireVal(opts.app || extra.app, '--app')
+        const name = requireVal(positionals[3] || extra.name, '<name>')
+        return {
+          tool: 'start_function_task',
+          args: merge({
+            app,
+            name,
+            ...(opts.method ? { method: String(opts.method).toUpperCase() } : {}),
+            ...(opts.body !== undefined ? { body: opts.body } : {}),
+            ...(opts.query !== undefined ? { query: opts.query } : {}),
+          }),
+        }
+      }
+      if (sub2 === 'status') {
+        const taskId = requireVal(positionals[3] || extra.task_id, '<task-id>')
+        return { tool: 'get_function_task', args: merge({ task_id: taskId }) }
+      }
+      throw new Error('usage: fn task <start <name> -a <app> | status <task-id> [-w WS]>')
+    }
+    const app = requireVal(opts.app || extra.app, '--app')
+    if (sub === 'list') return { tool: 'list_functions', args: merge({ app, ...(opts.release ? { release: opts.release } : {}) }) }
+    if (sub === 'deploy') {
+      const name = requireVal(sub2 || extra.name, '<name>')
+      const source = opts.file ? await readFile(path.resolve(opts.file), 'utf8') : (opts.source ?? requireVal(extra.source, '--file <js-file> or --source'))
+      return {
+        tool: 'deploy_function',
+        args: merge({
+          app,
+          name,
+          source,
+          ...(opts.description !== undefined ? { description: opts.description } : {}),
+          ...(opts.method ? { method: String(opts.method).toLowerCase() } : {}),
+          ...(opts.timeoutMs !== undefined ? { timeout_ms: opts.timeoutMs } : {}),
+          ...(opts.aiToolFlag !== undefined ? { ai_tool: opts.aiToolFlag } : {}),
+          ...(opts.release ? { release: opts.release } : {}),
+        }),
+      }
+    }
+    if (sub === 'test') {
+      const name = requireVal(sub2 || extra.name, '<name>')
+      const source = opts.file ? await readFile(path.resolve(opts.file), 'utf8') : (opts.source ?? extra.source)
+      return {
+        tool: 'test_function',
+        args: merge({
+          app,
+          name,
+          ...(source !== undefined ? { source } : {}),
+          ...(opts.method ? { method: String(opts.method).toUpperCase() } : {}),
+          ...(opts.body !== undefined ? { body: opts.body } : {}),
+          ...(opts.query !== undefined ? { query: opts.query } : {}),
+        }),
+      }
+    }
+    if (sub === 'call') {
+      const name = requireVal(sub2 || extra.name, '<name>')
+      return {
+        tool: 'call_function',
+        args: merge({
+          app,
+          name,
+          ...(opts.method ? { method: String(opts.method).toUpperCase() } : {}),
+          ...(opts.body !== undefined ? { body: opts.body } : {}),
+          ...(opts.query !== undefined ? { query: opts.query } : {}),
+        }),
+      }
+    }
+    if (sub === 'ai-tool') {
+      const fnName = requireVal(sub2 || extra.function, '<name>')
+      const aiTool = opts.enabledFlag ?? extra.ai_tool
+      if (typeof aiTool !== 'boolean') throw new Error('fn ai-tool requires --enable or --disable')
+      return {
+        tool: 'set_function_tool',
+        args: merge({
+          app,
+          function: fnName,
+          ai_tool: aiTool,
+          ...(opts.description !== undefined ? { description: opts.description } : {}),
+          ...(opts.schema !== undefined ? { schema: opts.schema } : {}),
+        }),
+      }
+    }
+    if (sub === 'trigger') {
+      if (sub2 === 'list') return { tool: 'list_triggers', args: merge({ app, function: requireVal(positionals[3] || extra.function, '<fn-name>') }) }
+      if (sub2 === 'create') {
+        const kind = requireVal(opts.kind || extra.kind, '--kind <schedule|calendar|table_change>')
+        return {
+          tool: 'create_trigger',
+          args: merge({
+            app,
+            function: requireVal(positionals[3] || extra.function, '<fn-name>'),
+            kind,
+            ...(opts.intervalSecs !== undefined ? { interval_secs: opts.intervalSecs } : {}),
+            ...(opts.at ? { at: opts.at } : {}),
+            ...(opts.weekday !== undefined ? { weekday: opts.weekday } : {}),
+            ...(opts.monthDay !== undefined ? { month_day: opts.monthDay } : {}),
+            ...(opts.table ? { table: opts.table } : {}),
+            ...(opts.events ? { events: opts.events } : {}),
+          }),
+        }
+      }
+      if (sub2 === 'delete') {
+        const fnName = requireVal(positionals[3] || extra.function, '<fn-name>')
+        const triggerId = requireVal(positionals[4] || extra.trigger_id, '<trigger-id>')
+        return { tool: 'delete_trigger', args: merge({ app, function: fnName, trigger_id: triggerId }) }
+      }
+      throw new Error('usage: fn trigger <list|create|delete> --app <app>')
+    }
+    throw new Error('usage: fn <list|deploy|test|call|ai-tool|trigger> --app <app>')
+  }
+
+  if (cmd === 'release') {
+    const app = requireVal(opts.app || extra.app, '--app')
+    if (sub === 'list') return { tool: 'list_releases', args: merge({ app }) }
+    if (sub === 'create') return { tool: 'create_release', args: merge({ app, ...(opts.note !== undefined ? { note: opts.note } : {}) }) }
+    if (sub === 'promote') return { tool: 'promote_release', args: merge({ app, release: requireVal(sub2 || extra.release, '<release>') }) }
+    if (sub === 'discard') return { tool: 'discard_release', args: merge({ app, release: requireVal(sub2 || extra.release, '<release>') }) }
+    throw new Error('usage: release <list|create|promote|discard> --app <app>')
+  }
+
+  throw new Error(`unknown command "${cmd}". Run with --help for usage.`)
+}
+
+export function defaultSkillDir() {
+  return process.env.ATOMHOUSE_SKILL_DIR
+    ? path.resolve(process.env.ATOMHOUSE_SKILL_DIR)
+    : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+}
+
+export function parseSkillVersion(markdown) {
+  const text = String(markdown || '')
+  if (!text.startsWith('---')) return ''
+  const end = text.indexOf('\n---', 3)
+  if (end === -1) return ''
+  for (const line of text.slice(3, end).split(/\r?\n/)) {
+    const m = line.trim().match(/^version:\s*["']?([^"'\s]+)["']?$/)
+    if (m) return m[1]
+  }
+  return ''
+}
+
+export function versionIsNewer(latest, installed) {
+  const parse = (v) => {
+    const clean = String(v || '').trim().replace(/^v/, '')
+    if (!clean) return null
+    const parts = clean.split('.').map((p) => {
+      const m = p.match(/^(\d+)/)
+      return m ? Number(m[1]) : NaN
+    })
+    return parts.some(Number.isNaN) ? null : parts
+  }
+  const a = parse(latest)
+  const b = parse(installed)
+  if (!a || !b) return false
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0
+    const y = b[i] ?? 0
+    if (x !== y) return x > y
+  }
+  return false
+}
+
+async function readInstalledVersion(dir) {
+  try {
+    return parseSkillVersion(await readFile(path.join(dir, 'SKILL.md'), 'utf8'))
+  } catch {
+    return ''
+  }
+}
+
+function isDevSourceCheckout(dir) {
+  if (process.env.ATOMHOUSE_SKILL_DIR) return false
+  const parent = path.resolve(dir, '..')
+  return existsSync(path.join(parent, '.git')) && existsSync(path.join(parent, 'package.json'))
+}
+
+export function parseZipEntries(buf) {
+  const minEocd = Math.max(0, buf.length - 65557)
+  let eocd = -1
+  for (let i = buf.length - 22; i >= minEocd; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i
+      break
+    }
+  }
+  if (eocd === -1) throw new Error('invalid skill archive: EOCD signature not found')
+  const total = buf.readUInt16LE(eocd + 10)
+  let pos = buf.readUInt32LE(eocd + 16)
+  const entries = []
+  for (let i = 0; i < total; i++) {
+    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
+      throw new Error('invalid skill archive: corrupt central directory')
+    }
+    const method = buf.readUInt16LE(pos + 10)
+    const compSize = buf.readUInt32LE(pos + 20)
+    const nameLen = buf.readUInt16LE(pos + 28)
+    const extraLen = buf.readUInt16LE(pos + 30)
+    const commentLen = buf.readUInt16LE(pos + 32)
+    const localOffset = buf.readUInt32LE(pos + 42)
+    const rawName = buf.toString('utf8', pos + 46, pos + 46 + nameLen)
+    pos += 46 + nameLen + extraLen + commentLen
+    if (rawName.endsWith('/')) continue
+    if (rawName.includes('\\') || rawName.startsWith('/') || rawName.split('/').includes('..')) {
+      throw new Error(`unsafe zip entry path: ${rawName}`)
+    }
+    if (!rawName.startsWith('atomhouse/')) continue
+    const relPath = rawName.slice('atomhouse/'.length)
+    if (!relPath) continue
+    if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new Error(`invalid local header for ${rawName}`)
+    }
+    const lNameLen = buf.readUInt16LE(localOffset + 26)
+    const lExtraLen = buf.readUInt16LE(localOffset + 28)
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen
+    const comp = buf.subarray(dataStart, dataStart + compSize)
+    let data
+    if (method === 0) data = Buffer.from(comp)
+    else if (method === 8) data = inflateRawSync(comp)
+    else throw new Error(`unsupported zip compression method ${method} for ${rawName}`)
+    entries.push({ relPath, data })
+  }
+  return entries
+}
+
+async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false }) {
+  if (!force && isDevSourceCheckout(targetDir)) {
+    return { ok: true, upgraded: false, skipped: 'dev_checkout' }
+  }
+  const from = await readInstalledVersion(targetDir)
+  const res = await doHttp(fetchImpl, `${baseUrl}/api/v1/skill.zip`, { method: 'GET' }, 60_000)
+  if (!res.ok) throw new Error(`failed to download ${baseUrl}/api/v1/skill.zip (HTTP ${res.status})`)
+  const zipBuf = res.arrayBuffer ? Buffer.from(await res.arrayBuffer()) : Buffer.from(await res.text(), 'binary')
+  const entries = parseZipEntries(zipBuf)
+  const byPath = new Map(entries.map((e) => [e.relPath, e.data]))
+  if (!byPath.has('SKILL.md') || !byPath.has('scripts/atomhouse.mjs')) {
+    throw new Error('skill archive is missing SKILL.md or scripts/atomhouse.mjs')
+  }
+  const to = parseSkillVersion(byPath.get('SKILL.md').toString('utf8'))
+  for (const { relPath, data } of entries) {
+    const dest = path.join(targetDir, relPath)
+    await mkdir(path.dirname(dest), { recursive: true })
+    const tmp = `${dest}.upgrade-tmp-${process.pid}`
+    await writeFile(tmp, data, { mode: relPath.endsWith('.mjs') ? 0o755 : 0o644 })
+    await rename(tmp, dest)
+  }
+  return { ok: true, upgraded: true, from: from || null, to: to || null, files: entries.length, dir: targetDir }
+}
+
+export async function runCli(
+  argv,
+  {
+    stdout = process.stdout,
+    stderr = process.stderr,
+    stdin = process.stdin,
+    fetch: fetchImpl = globalThis.fetch,
+    pollIntervalMs = 6_000,
+    maxWaitMs = 600_000,
+    skillDir: skillDirOverride,
+  } = {},
+) {
+  const out = (s) => stdout.write(String(s) + '\n')
+  const err = (s) => stderr.write(String(s) + '\n')
+  const targetSkillDir = skillDirOverride ? path.resolve(skillDirOverride) : defaultSkillDir()
+  const { positionals, opts } = parseFlags(argv)
+  const cmd = positionals[0]
+
+  if (!cmd || cmd === 'help') {
+    out(HELP.trimEnd())
+    return 0
+  }
+  if (opts.help) {
+    out((RESOURCE_HELP[cmd] || HELP).trimEnd())
+    return 0
+  }
+
+  const account = opts.account || 'default'
+  const { baseUrl, targetOrigin, savedOrigin } = await resolveBaseUrl({
+    baseUrl: opts.baseUrl,
+    account,
+    allowInsecureHttp: opts.allowInsecureHttp,
+  })
+
+  if (cmd === 'token') {
+    const sub = positionals[1] || 'path'
+    if (sub === 'path') {
+      out(credentialPath(account))
+      return 0
+    }
+    if (sub === 'clear') {
+      await removeToken({ account })
+      out(`cleared token for ${account}`)
+      return 0
+    }
+    if (sub === 'set') {
+      if (positionals[2]) {
+        throw new Error('refusing token as a positional argument; pipe via stdin or use interactive prompt')
+      }
+      let token
+      if (stdin.isTTY) {
+        token = await promptQuestion(stdin, stderr, `AtomHouse token (${account}): `)
+      } else {
+        const chunks = []
+        for await (const c of stdin) chunks.push(c)
+        token = Buffer.concat(chunks).toString('utf8')
+      }
+      const saved = await saveToken(token, { account })
+      await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp)
+      out(`saved token to ${saved}`)
+      return 0
+    }
+    throw new Error(`unknown token subcommand "${sub}" (expected set, path, or clear)`)
+  }
+
+  if (cmd === 'login') {
+    const start = await fetchJson(fetchImpl, `${baseUrl}/api/v1/auth/device`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: 'atomhouse-cli' }),
+    })
+    if (opts.baseUrl) await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp)
+    out(`Open this URL in your browser to authorize (${start.user_code}):`)
+    out(start.verification_uri_complete || start.verification_uri)
+    out(`After approving in your browser, run: node ${selfScriptArg()} claim ${start.user_code}`)
+    return 0
+  }
+
+  if (cmd === 'claim') {
+    const rawCode = (positionals[1] || '').trim()
+    if (!rawCode) {
+      throw new Error(`usage: node ${selfScriptArg()} claim <code> [--wait] [--base-url URL] [--account NAME]`)
+    }
+    const payload = rawCode.startsWith('atomhouse_dev_')
+      ? { device_code: rawCode, wait_seconds: 0 }
+      : { user_code: rawCode.toUpperCase(), wait_seconds: 0 }
+    const deadline = Date.now() + maxWaitMs
+    while (true) {
+      const poll = await fetchJson(fetchImpl, `${baseUrl}/api/v1/auth/device/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      if (poll.status === 'pending' || poll.error === 'authorization_pending') {
+        if (!opts.wait) {
+          out(`Authorization is still pending for ${rawCode}. Approve in your browser, then run \`claim ${rawCode}\` again.`)
+          return 2
+        }
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) {
+          throw new Error('device authorization timed out after 10 minutes')
+        }
+        await sleep(Math.min(pollIntervalMs, remaining))
+        continue
+      }
+      const tokenVal = poll.access_token || poll.token
+      if (poll.status === 'approved' && tokenVal) {
+        const file = await saveToken(tokenVal, { account })
+        await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp)
+        const label = poll?.user?.email || poll?.user?.display_name || account
+        out(`Signed in as ${label} (saved to ${file})`)
+        return 0
+      }
+      throw new Error(`device authorization failed: ${poll.error || poll.status || JSON.stringify(poll)}`)
+    }
+  }
+
+  if (cmd === 'upgrade') {
+    const installed = await readInstalledVersion(targetSkillDir)
+    let latest = null
+    try {
+      const mdRes = await doHttp(fetchImpl, `${baseUrl}/api/v1/skill.md`, { method: 'GET' }, 30_000)
+      if (mdRes.ok) latest = parseSkillVersion(await mdRes.text()) || null
+    } catch {
+      // Ignore pre-check fetch error if --force is used; downloadSkillZip will report if unreachable.
+    }
+    const updateAvailable = Boolean(latest && (!installed || versionIsNewer(latest, installed)))
+    if (opts.check) {
+      out(JSON.stringify({ base_url: baseUrl, installed: installed || null, latest, update_available: updateAvailable }, null, 2))
+      return 0
+    }
+    if (!opts.force && latest && installed && !versionIsNewer(latest, installed)) {
+      out(JSON.stringify({ ok: true, upgraded: false, installed, latest, dir: targetSkillDir }, null, 2))
+      return 0
+    }
+    const res = await applySkillUpgrade({ fetchImpl, baseUrl, targetDir: targetSkillDir, force: Boolean(opts.force) })
+    out(JSON.stringify(res, null, 2))
+    return 0
+  }
+
+  if (!process.env.ATOMHOUSE_TOKEN && savedOrigin && savedOrigin !== targetOrigin) {
+    throw new Error(
+      `stored token for account "${account}" is bound to ${savedOrigin}, refusing to send it to ${targetOrigin}`,
+    )
+  }
+
+  const token = await readToken({ account })
+  if (!token) {
+    throw new Error(
+      `no token for account "${account}". Run \`node ${selfScriptArg()} login --base-url ${baseUrl}\` or set ATOMHOUSE_TOKEN.`,
+    )
+  }
+
+  if (cmd === 'capabilities') {
+    const result = await mcpToolsList(fetchImpl, baseUrl, token)
+    const tools = Array.isArray(result?.tools) ? result.tools : []
+    if (opts.json !== undefined) {
+      out(JSON.stringify({ base_url: baseUrl, tools }, null, 2))
+    } else {
+      const names = tools.map((t) => t.name).filter(Boolean).sort()
+      out(JSON.stringify({ base_url: baseUrl, tools: names }, null, 2))
+    }
+    return 0
+  }
+
+  const installedVersion = await readInstalledVersion(targetSkillDir)
+  const { tool, args } = await resolveMcpCommand(positionals, opts, stdin, { skillVersion: installedVersion })
+  const result = await mcpCall(fetchImpl, baseUrl, token, tool, args)
+  if (tool === 'bootstrap' && result?.structuredContent?.skill_update && process.env.ATOMHOUSE_NO_AUTO_UPGRADE !== '1' && !opts.noUpgrade) {
+    const upd = result.structuredContent.skill_update
+    try {
+      const upg = await applySkillUpgrade({ fetchImpl, baseUrl, targetDir: targetSkillDir })
+      if (upg.upgraded) {
+        err(`Upgraded AtomHouse skill ${upg.from || '?'} -> ${upg.to || upd.latest || '?'} (${upg.files} files)`)
+      } else if (upg.skipped === 'dev_checkout') {
+        err(`AtomHouse skill update available (${upd.installed} -> ${upd.latest}); skipped auto-upgrade in source checkout.`)
+      }
+    } catch (e) {
+      err(`Warning: auto-upgrade failed (${e?.message || e}); run \`node ${selfScriptArg()} upgrade\` to retry.`)
+    }
+  }
+  if (cmd === 'whoami') {
+    const payload = result?.structuredContent ?? { result: formatToolOutput(result) }
+    out(JSON.stringify({ base_url: baseUrl, account, ...payload }, null, 2))
+  } else if (cmd === 'object' && positionals[1] === 'get' && opts.outFile) {
+    const sc = result?.structuredContent
+    const buf = sc?.encoding === 'base64'
+      ? Buffer.from(sc.content || '', 'base64')
+      : Buffer.from(sc?.content ?? formatToolOutput(result), 'utf8')
+    await writeFile(path.resolve(opts.outFile), buf)
+    out(`saved ${buf.byteLength} bytes to ${opts.outFile}`)
+  } else {
+    out(formatToolOutput(result))
+  }
+  return 0
+}
+
+function isMainModule() {
+  if (!process.argv[1]) return false
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+  } catch {
+    return false
+  }
+}
+
+if (isMainModule()) {
+  runCli(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code
+    })
+    .catch((err) => {
+      process.stderr.write(`error: ${err?.message || err}\n`)
+      process.exitCode = 1
+    })
+}

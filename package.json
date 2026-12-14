@@ -1,6 +1,6 @@
 {
   "name": "atomhouse-skill",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Install the AtomHouse skill and connect an agent over MCP",
   "type": "module",
   "bin": {
@@ -15,6 +15,7 @@
   ],
   "scripts": {
     "test": "node --test",
+    "build:zip": "node scripts/build-zip.mjs",
     "release:check": "node scripts/check-versions.mjs && npm test"
   },
   "engines": {

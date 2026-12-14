@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { resolveTarget, withoutFrontmatter } from '../src/targets.js'
-import { credentialPath, readToken, removeToken, saveToken } from '../src/credentials.js'
+import { configRoot, credentialPath, readToken, removeToken, saveToken } from '../src/credentials.js'
+import { configRoot as cliConfigRoot } from '../skill/scripts/atomhouse.mjs'
 
 test('the default target is Claude and resolves to its skills directory', () => {
   assert.equal(resolveTarget({}).target, 'claude')
@@ -56,5 +57,18 @@ test('agent targets resolve to their home skills directories', () => {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
+  }
+})
+
+test('configRoot defaults to ~/.atomhouse_cfg when ATOMHOUSE_CONFIG_DIR is unset', () => {
+  const old = process.env.ATOMHOUSE_CONFIG_DIR
+  delete process.env.ATOMHOUSE_CONFIG_DIR
+  try {
+    const expected = path.join(homedir(), '.atomhouse_cfg')
+    assert.equal(configRoot(), expected)
+    assert.equal(cliConfigRoot(), expected)
+  } finally {
+    if (old === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
+    else process.env.ATOMHOUSE_CONFIG_DIR = old
   }
 })

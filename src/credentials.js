@@ -9,8 +9,7 @@ import { homedir } from 'node:os'
  * token belongs in a dedicated config directory with owner-only permissions instead.
  */
 export function configRoot() {
-  return process.env.ATOMHOUSE_CONFIG_DIR ||
-    path.join(process.env.XDG_CONFIG_HOME || path.join(homedir(), '.config'), 'atomhouse')
+  return process.env.ATOMHOUSE_CONFIG_DIR || path.join(homedir(), '.atomhouse_cfg')
 }
 
 export function credentialPath(account = 'default') {

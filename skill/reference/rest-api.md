@@ -1,0 +1,120 @@
+# Generated App Runtime REST API (Frontend & Backend Code)
+
+> **Single source of truth for generated app code:**
+> - **Use `scripts/atomhouse.mjs` (CLI)** when *you (the Agent)* are building tables, deploying functions, or uploading site files.
+> - **Use this REST API** inside the *HTML/JS/backend code your generated app runs* for end users.
+> - **Never** embed your personal `atomhouse_sess_...` token or invoke `atomhouse.mjs` from generated code.
+
+## 1. Same-Origin Browser Calls (Published AtomHouse Sites)
+
+Always use relative paths under `BASE = "/api/v1/workspaces/{ws}/apps/{app}"` (**without** `/api`; note that `app create`'s `api_url` ends in `/api` for schema discovery — never use it as `BASE` or requests will 404). Never hardcode a hostname like `http://localhost:...` or `https://atomhouse.cn`, so the site works on any custom domain too.
+
+### Session Cookie & CSRF Helper (Mandatory)
+
+- Pass `credentials: 'include'` on **every** `fetch()`.
+- Send `x-csrf-token` on **every** write (`POST`, `PATCH`, `DELETE`). **Never** use a naive regex like `/[^=]*_csrf=/`: when multiple AtomHouse instances share a host, `document.cookie` holds multiple CSRF cookies and guessing picks a dead one (`CSRF token mismatch`).
+- Use `GET /tables/{table}/rows` for reads and filtering so searches need no CSRF header.
+
+```js
+const BASE = `/api/v1/workspaces/${WS}/apps/${APP}`
+
+function readCookie(name) {
+  const pair = document.cookie.split('; ').find((c) => c.startsWith(`${name}=`))
+  return pair ? decodeURIComponent(pair.slice(name.length + 1)) : ''
+}
+
+function csrfToken() {
+  let remembered = ''
+  try { remembered = localStorage.getItem('atomhouse_csrf_name') || '' } catch {}
+  if (remembered) {
+    const v = readCookie(remembered)
+    if (v) return v
+  }
+  const exact = readCookie(`atomhouse_csrf__${APP}`) || readCookie('atomhouse_csrf')
+  if (exact) return exact
+  const candidates = document.cookie
+    .split('; ')
+    .map((c) => c.split('=')[0])
+    .filter((n) => n.includes('atomhouse_csrf'))
+    .sort((a, b) => a.length - b.length)
+  return candidates.length ? readCookie(candidates[0]) : ''
+}
+
+const rowsToObjects = ({ columns, rows }) =>
+  rows.map((r) => Object.fromEntries(columns.map((c, i) => [typeof c === 'string' ? c : c.name, r[i]])))
+
+async function api(path, { method = 'GET', body, headers = {} } = {}) {
+  const isWrite = method !== 'GET' && method !== 'HEAD'
+  const init = { method, credentials: 'include', headers: { ...headers } }
+  if (isWrite) init.headers['x-csrf-token'] = csrfToken()
+  if (body !== undefined && !(body instanceof FormData)) {
+    init.headers['content-type'] = 'application/json'
+    init.body = JSON.stringify(body)
+  } else if (body instanceof FormData) {
+    init.body = body
+  }
+  const res = await fetch(`${BASE}${path}`, init)
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+```
+
+### Identity, Hosted Cloud SSO & Logout
+
+- **Current user**: `fetch('/api/v1/auth/me', { credentials: 'include' })`
+- **Hosted AtomHouse Cloud**:
+  - Normal sites sign visitors in through the platform gate automatically. **Do not** build a password login/registration form in the page, and do not call `/auth/login` or `/auth/register`.
+  - **Public-access sites** needing user identity:
+    - On subdomain or custom-domain sites (`*.atomhouse.cn` / custom host): redirect to `/api/v1/site-auth?return=${encodeURIComponent(location.href)}` (or `https://<api-origin>/api/v1/site-auth?...`).
+    - On self-hosted path-based sites (`/s/{ws}/{site}/` sharing the console origin): `/api/v1/site-auth` looks up sites by host and will return "site not found"; redirect unauthenticated users to `/app/#/login` (or `${location.origin}/app/#/login`) instead. Note: sharing the console origin can cause multi-instance cookie collisions; configure `site_origin` on self-hosted deployments for isolated site domains and `/api/v1/site-auth` support.
+- **Logout**: `fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': csrfToken() } })`, then `location.reload()` (never leave app UI on screen after logout).
+
+### App Endpoints (Relative to `BASE`)
+
+| Method | Path | Body / Query | Returns |
+|---|---|---|---|
+| `GET` | `/tables` | — | tables and views in this app |
+| `GET` | `/tables/{table}` | — | columns, types, nullability, primary key |
+| `GET` | `/tables/{table}/rows` | `?limit=50&offset=0&order=col:desc&count=true&filter=col:op:val` | `{columns, rows, row_count}` |
+| `POST` | `/tables/{table}/rows` | `{"values": {...}}` or `{"rows": [...]}` | inserted row(s) |
+| `PATCH` | `/tables/{table}/rows` | `{"pk": {...}, "values": {...}}` | updated row |
+| `DELETE` | `/tables/{table}/rows` | `{"pk": {...}}` | `{deleted: n}` |
+| `POST` | `/query` | `{"sql": "..."}` | `{columns, rows, row_count}` |
+| `GET` | `/tables/{table}/export?format=csv` | — | CSV download |
+| `POST` | `/import?table={table}` | multipart `FormData` (`file`) | `{rows_imported}` |
+| `POST` | `/fn/{name}` | JSON payload for your function | function response |
+| `GET` | `/objects/{key}` | — | stored file (permission-checked) |
+| `POST` | `/objects?key={key}` | multipart `FormData` (`file`) | `{key, size, url}` |
+| `POST` | `/ai` | AI chat payload | assistant reply / stream |
+
+- **Filter operators** (`?filter=col:op:val`, comma-separated or repeated): `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts_with`, `in` (`a|b`), `not_in` (`a|b`), `is_null`, `is_not_null`.
+- **IMPORTANT — `rows` is a 2D positional array and `columns` is `[{name, type_name}]`**: `GET /tables/{table}/rows` and `POST /query` return `{ columns: [{name:"id", type_name:"BIGINT"}, ...], rows: [[1, "Hello"]] }`. Convert with `typeof c === 'string' ? c : c.name` before reading `row.title`:
+  ```js
+  const rowsToObjects = ({ columns, rows }) =>
+    rows.map((r) => Object.fromEntries(columns.map((c, i) => [typeof c === 'string' ? c : c.name, r[i]])))
+  ```
+
+### Live Updates over WebSocket
+
+```js
+const ws = new WebSocket(
+  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/workspaces/${WS}/apps/${APP}/realtime`
+)
+ws.onopen = () => ws.send(JSON.stringify({ op: 'subscribe', app: APP, table: 'messages', filter: { room_id: 7 } }))
+// Server sends: {op:'subscribed',subscription}, {op:'snapshot',rows}, {op:'change',event:{event_id,table,event,before,after}}
+// Deduplicate by event_id; re-fetch snapshot on reconnect. Tables with row/column policies cannot subscribe.
+```
+
+### Browser CSP & Asset Bundling Rules
+
+- **No external CDNs**: CSP blocks `unpkg.com`, `cdn.jsdelivr.net`, `fonts.googleapis.com`, and external `<img>` URLs. Bundle scripts/styles/fonts locally and upload via `site upload` (use inline SVG or `data:` for icons).
+- **File size & cache**: max **8 MiB** per uploaded file (base64 expands by ~33%). Sites serve `cache-control: public, no-cache, must-revalidate` with ETag — never append `?v=` cache-busters.
+- **External `fetch()` from the browser**: blocked by default unless allowlisted via `site origins set` (for public APIs) or proxied via a JS function (`site connection set` + `atomhouse.http.request`).
+
+## 2. External Server-to-Server Runtime Calls
+
+When an external backend or cron script outside the browser calls your app at runtime:
+
+- Mint an **app-scoped runtime credential** (`atomhouse_app_...`) bound to a specific app role (`POST /api/v1/workspaces/{ws}/apps/{app}/credentials`, or pass `machine_credential` in `app create --json`).
+- Send `Authorization: Bearer atomhouse_app_...` to `/api/v1/workspaces/{ws}/apps/{app}/...` (no cookie or CSRF header needed).
+- Runtime credentials are strictly scoped to that single app and its role policies.
