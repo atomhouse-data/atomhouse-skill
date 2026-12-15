@@ -1,7 +1,10 @@
 # Install AtomHouse Skill
 
 Unzip into your skills directory as `atomhouse` (or install via `npx atomhouse-skill add`), then
-connect your account.
+connect your account. Extract `<BASE_URL>` from the `skill.zip` URL (e.g. `https://atomhouse.cn`
+or your self-hosted URL).
+
+> **Windows note:** if `curl.exe` fails with `CRYPT_E_REVOCATION_OFFLINE`, retry with `curl --ssl-no-revoke` (Windows Schannel only; never pass `-k`) or PowerShell `Invoke-WebRequest`. Node.js (`atomhouse.mjs`) uses OpenSSL and is unaffected.
 
 ## 1. Check Node.js (preferred path)
 
@@ -9,19 +12,16 @@ connect your account.
 node -v
 ```
 
-If **Node 14+** is available on macOS, Linux, or Windows, use `scripts/atomhouse.mjs` inside this
-skill directory (zero dependencies, origin-bound tokens, no raw `curl` needed):
+If **Node 14+** is available on macOS, Linux, or Windows, use `scripts/atomhouse.mjs`:
 
 ```bash
 CLI="<skill-dir>/scripts/atomhouse.mjs"
 
-# 1) Check if already signed in:
-node "$CLI" whoami
+# 1) Check if already signed in to <BASE_URL>:
+node "$CLI" whoami --base-url <BASE_URL>
 
-# 2) If not signed in, start non-blocking Device Flow (prints code & link immediately):
-node "$CLI" login --base-url https://atomhouse.cn
-# International service: https://atomhouse.cloud
-# Self-hosted instance:  replace with your instance URL
+# 2) If not signed in OR switching from another domain (overwrites old domain & clears old token):
+node "$CLI" login --base-url <BASE_URL>
 ```
 
 **Important:** show `verification_uri_complete` on its own line as a bare link to the user (never

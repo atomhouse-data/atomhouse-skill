@@ -19,6 +19,16 @@ export const TARGETS = {
       return path.join(base, 'skills')
     },
   },
+  antigravity: {
+    label: 'Antigravity',
+    entry: 'SKILL.md',
+    root: ({ project }) => {
+      const base = project
+        ? path.join(process.cwd(), '.agents')
+        : process.env.ANTIGRAVITY_HOME || path.join(homedir(), '.gemini', 'config')
+      return path.join(base, 'skills')
+    },
+  },
   codex: {
     label: 'Codex',
     entry: 'SKILL.md',
@@ -59,8 +69,10 @@ export function resolveTarget({ target = 'claude', project = false, dir } = {}) 
   if (target === 'generic' && !dir) {
     throw new Error('--target generic needs --dir /path/to/skills')
   }
-  if (target !== 'claude' && project) {
-    throw new Error('--project is only meaningful for --target claude; pass --dir instead')
+  if (target !== 'claude' && target !== 'antigravity' && project) {
+    throw new Error(
+      '--project is only meaningful for --target claude or --target antigravity; pass --dir instead',
+    )
   }
   const root = spec.root({ project, dir: dir ? path.resolve(dir) : undefined })
   return { target, label: spec.label, entry: spec.entry, root: path.resolve(root) }

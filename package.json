@@ -1,7 +1,7 @@
 {
   "name": "atomhouse-skill",
-  "version": "0.7.1",
-  "description": "Install the AtomHouse skill and connect an agent over MCP",
+  "version": "0.7.2",
+  "description": "Install the AtomHouse skill, run the AtomHouse CLI, and connect AI agents over CLI or MCP",
   "type": "module",
   "bin": {
     "atomhouse-skill": "bin/atomhouse-skill.js"
@@ -23,10 +23,18 @@
   },
   "keywords": [
     "atomhouse",
+    "agent",
+    "ai-agent",
+    "skill",
+    "cli",
+    "mcp",
+    "antigravity",
     "claude",
     "claude-code",
-    "agent",
-    "skill"
+    "codex",
+    "cursor",
+    "deepseek",
+    "workbuddy"
   ],
   "license": "Apache-2.0",
   "dependencies": {

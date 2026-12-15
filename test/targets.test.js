@@ -43,11 +43,12 @@ test('tokens are stored outside the skill directory with owner-only permissions'
 
 test('agent targets resolve to their home skills directories', () => {
   const old = {}
-  for (const key of ['CODEX_HOME', 'DSH_HOME', 'CURSOR_HOME', 'WORKBUDDY_HOME']) {
+  for (const key of ['ANTIGRAVITY_HOME', 'CODEX_HOME', 'DSH_HOME', 'CURSOR_HOME', 'WORKBUDDY_HOME']) {
     old[key] = process.env[key]
     process.env[key] = `/tmp/${key.toLowerCase()}`
   }
   try {
+    assert.equal(resolveTarget({ target: 'antigravity' }).root, '/tmp/antigravity_home/skills')
     assert.equal(resolveTarget({ target: 'codex' }).root, '/tmp/codex_home/skills')
     assert.equal(resolveTarget({ target: 'dsh' }).root, '/tmp/dsh_home/skills')
     assert.equal(resolveTarget({ target: 'cursor' }).root, '/tmp/cursor_home/skills')
@@ -57,6 +58,25 @@ test('agent targets resolve to their home skills directories', () => {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
+  }
+})
+
+test('antigravity resolves default global and project-local skills directories', () => {
+  const old = process.env.ANTIGRAVITY_HOME
+  delete process.env.ANTIGRAVITY_HOME
+  try {
+    assert.equal(
+      resolveTarget({ target: 'antigravity' }).root,
+      path.join(homedir(), '.gemini', 'config', 'skills'),
+    )
+    assert.equal(
+      resolveTarget({ target: 'antigravity', project: true }).root,
+      path.join(process.cwd(), '.agents', 'skills'),
+    )
+    assert.throws(() => resolveTarget({ target: 'codex', project: true }), /--project/)
+  } finally {
+    if (old === undefined) delete process.env.ANTIGRAVITY_HOME
+    else process.env.ANTIGRAVITY_HOME = old
   }
 })
 

@@ -4,10 +4,10 @@ Read this only when building an AI-powered feature or configuring the app's AI a
 
 ## 1. Workspace Providers vs App AI Config
 
-- **Workspace model connections are human-only**: a workspace owner/admin adds providers (`openai` or `anthropic`), endpoints, and API keys in **Workspace settings → AI**. There is no CLI/MCP tool to add or read keys.
+- **Workspace model connections are human-only**: a workspace owner/admin adds providers (`openai` or `anthropic`), endpoints, and API keys in **Workspace → Models**. There is no CLI/MCP tool to add or read keys.
 - **When `ai_configured: false`**:
-  - If the task is **exclusively** running/testing AI right now, stop and ask the user to add a model in **Workspace settings → AI** (`/ai` returns `503`).
-  - If building a **full-stack app** where AI is one feature among others, wire `/ai` with graceful `503` UI degradation so the rest of the app still ships cleanly, and **prominently remind the user** at handoff to configure a model in **Workspace settings → AI**.
+  - If the task is **exclusively** running/testing AI right now, stop and ask the user to add a model in **Workspace → Models** (`/ai` returns `503`).
+  - If building a **full-stack app** where AI is one feature among others, wire `/ai` with graceful `503` UI degradation so the rest of the app still ships cleanly, and **prominently remind the user** at handoff to configure a model in **Workspace → Models**.
 - **App-level selection**:
   ```bash
   CLI="<skill-dir>/scripts/atomhouse.mjs"
@@ -42,7 +42,7 @@ const r = await fetch(`/api/v1/workspaces/${ws}/apps/${app}/ai`, {
   body: JSON.stringify({ messages: [{ role: 'user', content: 'Summarise this.' }] }),
 })
 if (r.status === 503 || r.status === 422) {
-  return showNotice('AI is not configured yet. Ask a workspace admin to add a model in Workspace Settings → AI.')
+  return showNotice('AI is not configured yet. Ask a workspace admin to add a model in Workspace → Models.')
 }
 if (!r.ok) { const { error } = await r.json(); return showNotice(error?.message || 'AI request failed') }
 const { text, usage } = await r.json()

@@ -27,7 +27,7 @@ Resources:
   table      list | describe <t> | create <t> | drop <t> | read <t> | insert <t> | update <t> | delete <t> | model <list|create>
   sql        <query>
   object     list | get <key> | put <key> | delete <key>
-  site       status | publish | unpublish | upload <remote> | origins <set|clear> | connection <list|set|delete> | domain <list|add|verify|delete>
+  site       status | publish | unpublish | upload <remote> | download <remote|--all> | origins <set|clear> | connection <list|set|delete> | domain <list|add|verify|delete>
   fn         list | deploy <name> | test <name> | call <name> | task <start|status> | ai-tool <name> | trigger <list|create|delete>
   release    list | create | promote <release> | discard <release>
 
@@ -82,6 +82,8 @@ const RESOURCE_HELP = {
   site publish -a <app> [--slug S] [--title T] [--index-file index.html]
   site unpublish -a <app> [-s SITE]
   site upload <remote-path> -a <app> [-s SITE] <--file PATH | --content TEXT> [--encoding E] [--release R]
+  site download <remote-path> -a <app> [-s SITE] [--release R] [--encoding utf8|base64] [--out PATH]
+  site download --all -a <app> [-s SITE] [--release R] --out <dir>
   site origins set <origin1,origin2> -a <app> [-s SITE]
   site origins clear -a <app> [-s SITE]
   site connection list -a <app> [-s SITE]
@@ -284,6 +286,7 @@ function parseFlags(argv) {
     }
     if (a === '-h' || a === '--help') opts.help = true
     else if (a === '--wait') opts.wait = true
+    else if (a === '--all') opts.all = true
     else if (a === '--check') opts.check = true
     else if (a === '--force') opts.force = true
     else if (a === '--no-upgrade') opts.noUpgrade = true
@@ -818,6 +821,19 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
         }),
       }
     }
+    if (sub === 'download') {
+      const remotePath = requireVal(sub2 || extra.path, '<remote-path> (or --all --out <dir>)')
+      const enc = normalizeEncoding(opts.encoding)
+      return {
+        tool: 'get_site_file',
+        args: merge({
+          app,
+          path: remotePath,
+          ...(opts.release ? { release: opts.release } : {}),
+          ...(enc ? { encoding: enc } : {}),
+        }),
+      }
+    }
     if (sub === 'origins') {
       if (sub2 === 'set') {
         const raw = positionals[3]
@@ -1121,6 +1137,13 @@ async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false 
   return { ok: true, upgraded: true, from: from || null, to: to || null, files: entries.length, dir: targetDir }
 }
 
+function decodeStructuredBytes(result) {
+  const sc = result?.structuredContent
+  return sc?.encoding === 'base64'
+    ? Buffer.from(sc.content || '', 'base64')
+    : Buffer.from(sc?.content ?? formatToolOutput(result), 'utf8')
+}
+
 export async function runCli(
   argv,
   {
@@ -1192,7 +1215,11 @@ export async function runCli(
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ client_name: 'atomhouse-cli' }),
     })
-    if (opts.baseUrl) await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp)
+    if (savedOrigin && savedOrigin !== targetOrigin) {
+      await removeToken({ account })
+      err(`Switched account "${account}" from ${savedOrigin} to ${targetOrigin} (cleared previous token).`)
+    }
+    await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp)
     out(`Open this URL in your browser to authorize (${start.user_code}):`)
     out(start.verification_uri_complete || start.verification_uri)
     out(`After approving in your browser, run: node ${selfScriptArg()} claim ${start.user_code}`)
@@ -1239,6 +1266,11 @@ export async function runCli(
   }
 
   if (cmd === 'upgrade') {
+    if (opts.baseUrl && savedOrigin && savedOrigin !== targetOrigin) {
+      await removeToken({ account })
+      await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp)
+      err(`Switched account "${account}" from ${savedOrigin} to ${targetOrigin} (cleared previous token).`)
+    }
     const installed = await readInstalledVersion(targetSkillDir)
     let latest = null
     try {
@@ -1263,7 +1295,7 @@ export async function runCli(
 
   if (!process.env.ATOMHOUSE_TOKEN && savedOrigin && savedOrigin !== targetOrigin) {
     throw new Error(
-      `stored token for account "${account}" is bound to ${savedOrigin}, refusing to send it to ${targetOrigin}`,
+      `stored token for account "${account}" is bound to ${savedOrigin}, not ${targetOrigin}. Run \`node ${selfScriptArg()} login --base-url ${baseUrl}\` to switch to ${targetOrigin} and re-authorize.`,
     )
   }
 
@@ -1286,6 +1318,40 @@ export async function runCli(
     return 0
   }
 
+  if (cmd === 'site' && positionals[1] === 'download' && opts.all) {
+    const app = requireVal(opts.app, '--app')
+    const outDir = path.resolve(requireVal(opts.outFile, '--out <dir>'))
+    const statusRes = await mcpCall(fetchImpl, baseUrl, token, 'site_status', {
+      app,
+      ...(opts.site ? { site: opts.site } : {}),
+    })
+    const sites = Array.isArray(statusRes?.structuredContent?.sites) ? statusRes.structuredContent.sites : []
+    const targetSite = opts.site ? sites.find((s) => s.slug === opts.site) : sites[0]
+    if (!targetSite) throw new Error(opts.site ? `site "${opts.site}" not found` : `no published site found in app "${app}"`)
+    const files = Array.isArray(targetSite.files) ? targetSite.files : []
+    await mkdir(outDir, { recursive: true })
+    const saved = []
+    for (const f of files) {
+      const rel = String(f?.path || '')
+      if (!rel || rel.startsWith('/') || rel.includes('\\') || rel.split('/').includes('..')) {
+        throw new Error(`unsafe site file path: ${rel}`)
+      }
+      const fileRes = await mcpCall(fetchImpl, baseUrl, token, 'get_site_file', {
+        app,
+        site: targetSite.slug,
+        path: rel,
+        ...(opts.release ? { release: opts.release } : {}),
+      })
+      const buf = decodeStructuredBytes(fileRes)
+      const dest = path.join(outDir, rel)
+      await mkdir(path.dirname(dest), { recursive: true })
+      await writeFile(dest, buf)
+      saved.push({ path: rel, bytes: buf.byteLength })
+    }
+    out(JSON.stringify({ site: targetSite.slug, dir: outDir, files: saved }, null, 2))
+    return 0
+  }
+
   const installedVersion = await readInstalledVersion(targetSkillDir)
   const { tool, args } = await resolveMcpCommand(positionals, opts, stdin, { skillVersion: installedVersion })
   const result = await mcpCall(fetchImpl, baseUrl, token, tool, args)
@@ -1305,12 +1371,11 @@ export async function runCli(
   if (cmd === 'whoami') {
     const payload = result?.structuredContent ?? { result: formatToolOutput(result) }
     out(JSON.stringify({ base_url: baseUrl, account, ...payload }, null, 2))
-  } else if (cmd === 'object' && positionals[1] === 'get' && opts.outFile) {
-    const sc = result?.structuredContent
-    const buf = sc?.encoding === 'base64'
-      ? Buffer.from(sc.content || '', 'base64')
-      : Buffer.from(sc?.content ?? formatToolOutput(result), 'utf8')
-    await writeFile(path.resolve(opts.outFile), buf)
+  } else if ((cmd === 'object' && positionals[1] === 'get' && opts.outFile) || (cmd === 'site' && positionals[1] === 'download' && opts.outFile)) {
+    const buf = decodeStructuredBytes(result)
+    const dest = path.resolve(opts.outFile)
+    await mkdir(path.dirname(dest), { recursive: true })
+    await writeFile(dest, buf)
     out(`saved ${buf.byteLength} bytes to ${opts.outFile}`)
   } else {
     out(formatToolOutput(result))

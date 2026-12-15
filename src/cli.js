@@ -17,11 +17,12 @@ Usage:
   npx atomhouse-skill token set [--account NAME]
   npx atomhouse-skill token path [--account NAME]
   npx atomhouse-skill token clear [--account NAME]
+  npx atomhouse-skill <whoami|workspace|app|table|sql|object|site|fn|release> [args]
 
 Options:
-  --target NAME   claude (default), codex, dsh, cursor, workbuddy, or generic
+  --target NAME   claude (default), antigravity, codex, dsh, cursor, workbuddy, or generic
                   generic needs --dir; the others use their home skills directory
-  --project       Install into ./.claude/skills (Claude target only)
+  --project       Install into the project skills directory (./.claude/skills or ./.agents/skills)
   --dir PATH      Install into an explicit skills directory
   --base-url URL  Use another AtomHouse instance (e.g. https://atomhouse.cloud)
   --force         Replace an existing skill directory
@@ -315,27 +316,35 @@ async function chooseTarget(args) {
   try {
     console.log('\nWhich agent are you installing AtomHouse for?')
     console.log('  1. Claude Code')
-    console.log('  2. Codex')
-    console.log('  3. DeepSeek Harness')
-    console.log('  4. Cursor')
-    console.log('  5. WorkBuddy')
-    console.log('  6. Another filesystem agent (choose a skills directory)')
-    console.log('  7. MCP-only (print the connection config, install no files)')
+    console.log('  2. Antigravity')
+    console.log('  3. Codex')
+    console.log('  4. DeepSeek Harness')
+    console.log('  5. Cursor')
+    console.log('  6. WorkBuddy')
+    console.log('  7. Another filesystem agent (choose a skills directory)')
+    console.log('  8. MCP-only (print the connection config, install no files)')
     console.log('  0. Cancel')
     const answer = (await rl.question('Choice [1]: ')).trim() || '1'
     if (answer === '0') return null
-    if (answer === '7') {
+    if (answer === '8') {
       console.log('\nAdd this to your agent\'s MCP configuration:\n')
       console.log(MCP_ONLY_CONFIG)
       console.log('\nCreate a token with the device flow in SKILL.md, then set ATOMHOUSE_TOKEN.')
       return null
     }
-    if (answer === '6') {
+    if (answer === '7') {
       const dir = (await rl.question('Skills directory (the parent that will contain atomhouse/): ')).trim()
       if (!dir) throw new Error('a skills directory is required')
       return resolveTarget({ target: 'generic', dir })
     }
-    const targets = { '1': 'claude', '2': 'codex', '3': 'dsh', '4': 'cursor', '5': 'workbuddy' }
+    const targets = {
+      '1': 'claude',
+      '2': 'antigravity',
+      '3': 'codex',
+      '4': 'dsh',
+      '5': 'cursor',
+      '6': 'workbuddy',
+    }
     const target = targets[answer]
     if (!target) throw new Error(`unknown choice "${answer}"`)
     return resolveTarget({ target, project: args.project })

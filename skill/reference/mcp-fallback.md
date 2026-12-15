@@ -4,6 +4,8 @@ Use this document **only** if `node` is missing or older than Node 14. Otherwise
 
 ## 1. Credential & Device Flow (`curl`)
 
+> **Windows note:** if `curl.exe` fails with `CRYPT_E_REVOCATION_OFFLINE`, retry with `curl --ssl-no-revoke` (Windows Schannel only; never pass `-k`).
+
 Every call needs `Authorization: Bearer <token>`. Probe what you already have first:
 
 ```bash
@@ -43,7 +45,7 @@ curl -s -X POST https://atomhouse.cn/api/v1/mcp \
 curl -s -X POST https://atomhouse.cn/api/v1/mcp \
   -H "Authorization: Bearer $ATOMHOUSE_TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bootstrap","arguments":{"skill_version":"0.7.1"}}}'
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bootstrap","arguments":{"skill_version":"0.7.2"}}}'
 ```
 
 If an MCP client is natively connected to `https://atomhouse.cn/api/v1/mcp` with `Authorization: Bearer <token>`, call the same tool names directly.

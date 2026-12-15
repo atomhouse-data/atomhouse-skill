@@ -1,6 +1,6 @@
 # atomhouse-skill
 
-**The AtomHouse skill for Claude Code and other agent runtimes.**
+**The AtomHouse skill for AI coding agents — Antigravity, Claude Code, Codex, Cursor, DeepSeek Harness, WorkBuddy, and any MCP or filesystem agent.**
 
 It teaches an agent how to use an AtomHouse account as the backend for an application: create apps and tables, query with DuckDB SQL, add JavaScript
 functions and triggers, store files, publish sites, and manage app access.
@@ -11,7 +11,7 @@ AtomHouse account and a token for that account.
 ## What the agent can do after installing it
 
 - Create an app and its schema, tables, indexes, and seed rows.
-- Read and write data through the AtomHouse HTTP API and MCP tools.
+- Read and write data through the AtomHouse CLI, HTTP API, and MCP tools.
 - Run SQL, including row/column-policy-aware queries.
 - Add JavaScript functions, scheduled tasks, and table-change triggers.
 - Store objects and publish a static site.
@@ -31,9 +31,7 @@ Add a table for invoices, import last month's CSV, and publish a page
 where a customer can look up their own invoices.
 ```
 
-The skill explains the API endpoints, permissions, MCP workflow, and the
-`bootstrap` call that discovers the account's workspaces and apps. It contains
-no inventory of your data — the agent asks AtomHouse for that at runtime.
+The skill explains the AtomHouse CLI workflow (`scripts/atomhouse.mjs`), App REST API endpoints, permissions, and MCP tools/fallback, and uses `whoami` / `workspace info` to discover the account's workspaces and apps. It contains no inventory of your data — the agent asks AtomHouse for that at runtime.
 
 ## What's in this repository
 
@@ -48,8 +46,9 @@ This package holds no inventory of anyone's data — the agent asks the server a
 | --- | --- |
 | `skill/SKILL.md` | the skill itself; the entry point an agent reads |
 | `skill/INSTALL.md` | the short connection guide, read before `SKILL.md` |
-| `skill/reference/` | lazily-read detail: data, functions, publishing, access, auth, pitfalls |
-| `src/` | the CLI (`add`, `login`, `doctor`) and the MCP client |
+| `skill/scripts/atomhouse.mjs` | standalone, zero-dependency AtomHouse CLI (Node 14+) bundled with every install |
+| `skill/reference/` | lazily-read detail: `cli.md`, data, functions, hosting, access, AI, MCP fallback |
+| `src/` | the installer CLI (`add`, `login`, `doctor`, `token`), resource CLI delegation, and the MCP client |
 | `test/` | `node --test`; the suite runs in CI before publishing |
 
 ## Which service?
@@ -76,24 +75,26 @@ With no `--target` or `--dir`, an interactive terminal asks which agent you are 
 
 ```text
 1. Claude Code
-2. Codex
-3. DeepSeek Harness
-4. Cursor
-5. WorkBuddy
-6. Another filesystem agent (choose a skills directory)
-7. MCP-only (print the connection config, install no files)
+2. Antigravity
+3. Codex
+4. DeepSeek Harness
+5. Cursor
+6. WorkBuddy
+7. Another filesystem agent (choose a skills directory)
+8. MCP-only (print the connection config, install no files)
 0. Cancel
 ```
 
-Non-interactive installs and `--yes` default to Claude. Scripts should pass `--target`.
+Non-interactive installs and `--yes` default to `claude` for backward compatibility. Scripts should pass `--target` explicitly.
 
 The skill is bundled in this package:
 
 ```text
 atomhouse/SKILL.md
 atomhouse/INSTALL.md
+atomhouse/scripts/atomhouse.mjs
 atomhouse/reference/*
-→ ~/.claude/skills/atomhouse/
+→ <agent-skills-dir>/atomhouse/
 ```
 
 No network request is made and no token is stored by the installer.
@@ -118,7 +119,11 @@ npx atomhouse-skill login --base-url https://atomhouse.cloud
 Project-local installation:
 
 ```bash
-npx atomhouse-skill add --project
+# Antigravity (./.agents/skills/atomhouse)
+npx atomhouse-skill add --target antigravity --project
+
+# Claude Code (./.claude/skills/atomhouse)
+npx atomhouse-skill add --target claude --project
 ```
 
 For a self-hosted instance, download that instance's generated skill instead:
@@ -135,14 +140,14 @@ the runtime's home skills directory:
 | Agent | Command | Default directory |
 |---|---|---|
 | Claude Code | `npx atomhouse-skill add --target claude` | `~/.claude/skills/atomhouse` |
+| Antigravity | `npx atomhouse-skill add --target antigravity` | `~/.gemini/config/skills/atomhouse` |
 | Codex | `npx atomhouse-skill add --target codex` | `~/.codex/skills/atomhouse` |
 | DeepSeek Harness | `npx atomhouse-skill add --target dsh` | `~/.dsh/skills/atomhouse` |
 | Cursor | `npx atomhouse-skill add --target cursor` | `~/.cursor/skills/atomhouse` |
 | WorkBuddy | `npx atomhouse-skill add --target workbuddy` | `~/.workbuddy/skills/atomhouse` |
 | Other filesystem agents | `npx atomhouse-skill add --target generic --dir /path/to/skills` | your directory |
 
-`CODEX_HOME`, `DSH_HOME`, `CURSOR_HOME` and `WORKBUDDY_HOME` override the
-respective home directory. `--project` applies to Claude Code only.
+`ANTIGRAVITY_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `DSH_HOME`, `CURSOR_HOME`, and `WORKBUDDY_HOME` override the respective home directory. `--project` installs into `./.agents/skills/atomhouse` for Antigravity and `./.claude/skills/atomhouse` for Claude Code.
 
 ## Verify
 
@@ -160,19 +165,25 @@ The skill explains the device-flow login. The token is a bearer credential;
 prefer the OS keychain, the agent runtime's secret store, or a password manager
 over a file in the home directory. The token is never part of this npm package.
 
-## Other agent runtimes
+## Explicit targets and MCP-only agents
 
-The installer no longer guesses which agent invoked it. Choose explicitly:
+Scripts and non-interactive environments should pass `--target` explicitly:
 
 ```bash
-# Claude Code (default)
+# Antigravity (global or project-local)
+npx atomhouse-skill add --target antigravity
+npx atomhouse-skill add --target antigravity --project
+
+# Claude Code (global or project-local)
 npx atomhouse-skill add --target claude
+npx atomhouse-skill add --target claude --project
+
+# Cursor / Codex
+npx atomhouse-skill add --target cursor
+npx atomhouse-skill add --target codex
 
 # Any filesystem agent that reads a skills directory
 npx atomhouse-skill add --target generic --dir /path/to/skills
-
-# Project-local Claude skill
-npx atomhouse-skill add --target claude --project
 ```
 
 `--target generic` writes `AGENTS.md` alongside `SKILL.md`, plus the same `mcp/` client.
@@ -201,12 +212,44 @@ read by the JS client with `readToken()`.
 - It does not contain a token or any customer data.
 - It does not replace the AtomHouse API's authorization rules.
 
+## Use the CLI
+
+`atomhouse-skill` ships a full CLI for both agents and humans — runnable directly via `npx atomhouse-skill <command>` or from the installed skill directory via `node <skill-dir>/scripts/atomhouse.mjs <command>` (zero external dependencies, Node 14+).
+
+`-w / --workspace <slug>` is optional everywhere (defaults to your default workspace). `-a / --app <slug>` is required for in-app resources (`table`, `sql`, `object`, `site`, `fn`, `release`, and `app update/ai/access/role`).
+
+```bash
+# Account & workspace discovery
+npx atomhouse-skill whoami
+npx atomhouse-skill workspace info
+npx atomhouse-skill workspace query "SELECT count(*) FROM app_crm.leads"
+
+# Apps, built-in AI config & roles
+npx atomhouse-skill app create "Notes App" --description "Team notes"
+npx atomhouse-skill app ai set -a notes --provider openai --model gpt-4o --builtin-tools data_query,data_schema
+npx atomhouse-skill app role set member_own -a notes --description "Read/write own rows" \
+  --json '{"tables":[{"table":"items","can_read":true,"can_write":true,"read_filter":"owner_id = {user_id}"}]}'
+
+# Tables & DuckDB SQL
+npx atomhouse-skill table list -a notes
+npx atomhouse-skill table describe items -a notes
+npx atomhouse-skill table read items -a notes --limit 20 --count
+npx atomhouse-skill sql "SELECT count(*) AS total FROM items" -a notes
+
+# Objects, static sites, JS functions & releases
+npx atomhouse-skill object put exports/summary.txt --file ./summary.txt -a notes
+npx atomhouse-skill site publish -a notes --slug portal --title "Notes Portal"
+npx atomhouse-skill site upload index.html --file ./dist/index.html -a notes
+npx atomhouse-skill fn deploy digest --file ./digest.js -a notes --method post --ai-tool
+npx atomhouse-skill fn trigger create digest -a notes --kind calendar --at 09:00
+npx atomhouse-skill release create -a notes --note "v1"
+```
+
+Run `npx atomhouse-skill <resource> --help` for flags and subcommands, or see [skill/reference/cli.md](skill/reference/cli.md) for the full reference (including `capabilities` and `upgrade` on `scripts/atomhouse.mjs`).
+
 ## Use the MCP client from JavaScript
 
-The package also exports the MCP client, so an agent or script does not need to hand-write
-JSON-RPC. The skill files remain bundled under `skill/`. `npx atomhouse-skill add` also copies
-the client to `<skill>/mcp/`, so the installed skill is usable without keeping the npm package
-as a dependency.
+Alongside the CLI and native MCP server endpoint, the package exports a programmatic JavaScript MCP client so scripts or runtimes do not need to hand-write JSON-RPC. The skill files remain bundled under `skill/`. `npx atomhouse-skill add` also copies the client to `<skill>/mcp/`, so the installed skill is usable without keeping the npm package as a dependency.
 
 ```js
 import { AtomHouseMcp, McpToolError } from 'atomhouse-skill'

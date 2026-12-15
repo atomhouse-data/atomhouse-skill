@@ -69,7 +69,7 @@ node scripts/atomhouse.mjs app create "客户反馈" --slug feedback -w my-team 
 # Update app display name, description, or access-request toggle
 node scripts/atomhouse.mjs app update -a feedback --name "客户反馈墙" --description "Public feedback" --requests-open true
 
-# Built-in AI configuration (providers/API keys are configured by a human in Workspace Settings -> AI)
+# Built-in AI configuration (providers/API keys are configured by a human in Workspace -> Models)
 node scripts/atomhouse.mjs app ai get -a feedback
 node scripts/atomhouse.mjs app ai set -a feedback --provider openai --model gpt-4o \
   --builtin-tools data_query,data_schema,file_read --external-mcp false --max-steps 12
@@ -144,6 +144,8 @@ node scripts/atomhouse.mjs object delete exports/summary.txt -a feedback
 node scripts/atomhouse.mjs site publish -a feedback --slug portal --title "Feedback Portal" --index-file index.html
 node scripts/atomhouse.mjs site upload index.html --file ./dist/index.html -a feedback
 node scripts/atomhouse.mjs site upload assets/logo.png --file ./dist/logo.png -a feedback --release draft
+node scripts/atomhouse.mjs site download index.html -a feedback --out ./downloaded-index.html
+node scripts/atomhouse.mjs site download --all -a feedback --out ./site-backup
 node scripts/atomhouse.mjs site status -a feedback
 node scripts/atomhouse.mjs site unpublish -a feedback -s portal
 

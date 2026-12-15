@@ -246,6 +246,11 @@ test('resource commands (workspace, app, table, sql, object, site, fn, release) 
     assert.equal(fnTaskStatus.args.workspace, 'ws1')
     assert.equal(fnTaskStatus.args.app, undefined)
 
+    const siteDlArg = await runOk(['site', 'download', 'index.html', '-a', 'demo', '--release', 'draft'])
+    assert.equal(siteDlArg.tool, 'get_site_file')
+    assert.equal(siteDlArg.args.path, 'index.html')
+    assert.equal(siteDlArg.args.release, 'draft')
+
     const fnRes = await runOk(['fn', 'deploy', 'greet', '--file', localTxt, '-a', 'demo', '--method', 'POST', '--timeout-ms', '3000', '--release', 'draft'])
     assert.equal(fnRes.tool, 'deploy_function')
     assert.equal(fnRes.args.name, 'greet')
@@ -640,5 +645,139 @@ test('upgrade command checks and installs from /api/v1/skill.zip and rejects tra
     assert.throws(() => parseZipEntries(Buffer.from(badZip)), /unsafe zip entry path/)
   } finally {
     await rm(skillRoot, { recursive: true, force: true })
+  }
+})
+
+test('switching --base-url via login overwrites old domain and clears stale token', async () => {
+  const cfgDir = await mkdtemp(path.join(tmpdir(), 'ah-switch-'))
+  const prevDir = process.env.ATOMHOUSE_CONFIG_DIR
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_CONFIG_DIR = cfgDir
+  delete process.env.ATOMHOUSE_TOKEN
+
+  const mockFetch = async (url) => {
+    if (url === 'http://127.0.0.1:8810/api/v1/auth/device/token') {
+      return new Response(
+        JSON.stringify({ status: 'approved', access_token: 'tok_old', user: { email: 'a@local' } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (url === 'https://atomhouse.cn/api/v1/auth/device') {
+      return new Response(
+        JSON.stringify({
+          user_code: 'NEWC-1234',
+          verification_uri_complete: 'https://atomhouse.cn/app/#/device?code=NEWC-1234',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return new Response('unexpected: ' + url, { status: 404 })
+  }
+
+  try {
+    // 1. Seed old domain + token
+    assert.equal(
+      await runCli(['claim', 'OLDC-0001', '--base-url', 'http://127.0.0.1:8810'], {
+        ...makeCapture(),
+        fetch: mockFetch,
+      }),
+      0,
+    )
+    assert.equal((await readFile(credentialPath('default'), 'utf8')).trim(), 'tok_old')
+
+    // 2. whoami against new domain refuses and instructs login --base-url
+    await assert.rejects(
+      () => runCli(['whoami', '--base-url', 'https://atomhouse.cn'], { ...makeCapture(), fetch: mockFetch }),
+      /login --base-url https:\/\/atomhouse\.cn/,
+    )
+
+    // 3. login --base-url https://atomhouse.cn overwrites config.json and clears old token
+    const capLogin = makeCapture()
+    assert.equal(
+      await runCli(['login', '--base-url', 'https://atomhouse.cn'], { ...capLogin, fetch: mockFetch }),
+      0,
+    )
+    assert.ok(capLogin.err.includes('Switched account "default" from http://127.0.0.1:8810 to https://atomhouse.cn'))
+    const cfg = JSON.parse(await readFile(path.join(cfgDir, 'config.json'), 'utf8'))
+    assert.equal(cfg.accounts.default.baseUrl, 'https://atomhouse.cn')
+    await assert.rejects(() => readFile(credentialPath('default'), 'utf8'))
+  } finally {
+    if (prevDir === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
+    else process.env.ATOMHOUSE_CONFIG_DIR = prevDir
+    if (prevTok !== undefined) process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(cfgDir, { recursive: true, force: true })
+  }
+})
+
+test('site download writes single file and --all writes full site tree', async () => {
+  const outRoot = await mkdtemp(path.join(tmpdir(), 'ah-site-dl-'))
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'test_tok'
+
+  const mockFetch = async (url, init = {}) => {
+    const body = JSON.parse(init.body)
+    const { name, arguments: args } = body.params
+    if (name === 'site_status') {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              sites: [
+                {
+                  slug: 'portal',
+                  files: [{ path: 'index.html' }, { path: 'assets/logo.bin' }],
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (name === 'get_site_file') {
+      const sc =
+        args.path === 'assets/logo.bin'
+          ? { path: args.path, encoding: 'base64', content: Buffer.from([0, 1, 2, 3]).toString('base64') }
+          : { path: args.path, encoding: 'utf8', content: '<h1>hi</h1>' }
+      return new Response(
+        JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { structuredContent: sc } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return new Response('unexpected tool: ' + name, { status: 404 })
+  }
+
+  try {
+    const singlePath = path.join(outRoot, 'single', 'index.html')
+    const capOne = makeCapture()
+    assert.equal(
+      await runCli(['site', 'download', 'index.html', '-a', 'demo', '--out', singlePath, '--base-url', 'https://atomhouse.cn'], {
+        ...capOne,
+        fetch: mockFetch,
+      }),
+      0,
+    )
+    assert.equal(await readFile(singlePath, 'utf8'), '<h1>hi</h1>')
+
+    const allDir = path.join(outRoot, 'full')
+    const capAll = makeCapture()
+    assert.equal(
+      await runCli(['site', 'download', '--all', '-a', 'demo', '--out', allDir, '--base-url', 'https://atomhouse.cn'], {
+        ...capAll,
+        fetch: mockFetch,
+      }),
+      0,
+    )
+    const summary = JSON.parse(capAll.out)
+    assert.equal(summary.site, 'portal')
+    assert.equal(summary.files.length, 2)
+    assert.equal(await readFile(path.join(allDir, 'index.html'), 'utf8'), '<h1>hi</h1>')
+    assert.deepEqual(await readFile(path.join(allDir, 'assets/logo.bin')), Buffer.from([0, 1, 2, 3]))
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(outRoot, { recursive: true, force: true })
   }
 })
