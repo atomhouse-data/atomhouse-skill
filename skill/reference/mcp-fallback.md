@@ -45,7 +45,7 @@ curl -s -X POST https://atomhouse.cn/api/v1/mcp \
 curl -s -X POST https://atomhouse.cn/api/v1/mcp \
   -H "Authorization: Bearer $ATOMHOUSE_TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bootstrap","arguments":{"skill_version":"0.7.2"}}}'
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bootstrap","arguments":{"skill_version":"0.7.3"}}}'
 ```
 
 If an MCP client is natively connected to `https://atomhouse.cn/api/v1/mcp` with `Authorization: Bearer <token>`, call the same tool names directly.
@@ -57,5 +57,6 @@ If an MCP client is natively connected to `https://atomhouse.cn/api/v1/mcp` with
 - **Data & Models**: `list_tables`, `describe_table`, `create_table`, `drop_table`, `read_rows`, `insert_rows`, `update_rows`, `delete_rows`, `query`, `create_model`, `list_models`
 - **Objects**: `put_object`, `get_object`, `list_objects`, `delete_object`
 - **Sites & Domains**: `publish_site`, `upload_site_file`, `site_status`, `unpublish_site`, `set_site_connect_origins`, `list_site_connections`, `set_site_connection`, `delete_site_connection`, `list_site_domains`, `add_site_domain`, `verify_site_domain`, `delete_site_domain`
+- **Showcases**: `list_showcases`, `get_showcase`, `upsert_showcase`, `delete_showcase`, `upload_showcase_media`, `delete_showcase_media`
 - **Functions & Releases**: `deploy_function`, `test_function`, `call_function`, `list_functions`, `set_function_tool`, `create_trigger`, `list_triggers`, `delete_trigger`, `list_releases`, `create_release`, `promote_release`, `discard_release`
 - **AI Config**: `get_app_ai_config`, `set_app_ai_config`

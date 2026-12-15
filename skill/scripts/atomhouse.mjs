@@ -26,16 +26,17 @@ Resources:
   app        create <name> | update | ai <get|set> | access <request|list|review> | role <list|set|assign|revoke>
   table      list | describe <t> | create <t> | drop <t> | read <t> | insert <t> | update <t> | delete <t> | model <list|create>
   sql        <query>
-  object     list | get <key> | put <key> | delete <key>
+  object     list | get <key> | put <key> | acl <key> | delete <key>
   site       status | publish | unpublish | upload <remote> | download <remote|--all> | origins <set|clear> | connection <list|set|delete> | domain <list|add|verify|delete>
   fn         list | deploy <name> | test <name> | call <name> | task <start|status> | ai-tool <name> | trigger <list|create|delete>
   release    list | create | promote <release> | discard <release>
+  showcase   list | get | share | delete | media <add|delete>
 
 Run \`node scripts/atomhouse.mjs <resource> --help\` for resource-specific flags.
 Scope rules:
   -w / --workspace  Optional everywhere (defaults to your default workspace; pass -w to switch)
-  -a / --app        Required for all in-app resources (app update/ai/access/role, table, sql, object, site, fn, release)
-                    Omitted for auth commands, workspace *, and app create
+  -a / --app        Required for all in-app resources (app update/ai/access/role, table, sql, object, site, fn, release, showcase share/delete/media)
+                    Omitted for auth commands, workspace *, app create, showcase list, and showcase get --slug
 Required args use <...>; optional args use [...].
 Common flags: -w/--workspace SLUG, -a/--app SLUG, -s/--site SLUG, --json JSON, --data-file PATH, --base-url URL, --account NAME
 `
@@ -56,7 +57,7 @@ const RESOURCE_HELP = {
   app access list -a <app> [--status S]
   app access review <request-id> -a <app> <--approve|--reject> [--note N]
   app role list -a <app>
-  app role set <name> -a <app> [--description D] [--json/--data-file]
+  app role set <name> -a <app> [--label TEXT|JSON] [--description D] [--json/--data-file]
   app role assign <role> -a <app> <--user-id ID | --atom-id ID | --email EMAIL>
   app role revoke        -a <app> <--user-id ID | --atom-id ID | --email EMAIL>`,
   table: `table — Table, rows & model commands
@@ -75,7 +76,8 @@ const RESOURCE_HELP = {
   object: `object — Private object storage commands
   object list -a <app> [--prefix P] [--limit N]
   object get <key> -a <app> [--encoding utf-8|base64] [--out PATH]
-  object put <key> -a <app> <--file PATH | --content TEXT> [--encoding E] [--content-type CT]
+  object put <key> -a <app> <--file PATH | --content TEXT> [--encoding E] [--content-type CT] [--visibility app|private|users|roles] [--users u1,u2] [--roles r1,r2]
+  object acl <key> -a <app> --visibility <app|private|users|roles> [--users u1,u2] [--roles r1,r2]
   object delete <key> -a <app>`,
   site: `site — Static site, connections & custom domains
   site status -a <app> [-s SITE]
@@ -109,6 +111,13 @@ const RESOURCE_HELP = {
   release create -a <app> [--note NOTE]
   release promote <release> -a <app>
   release discard <release> -a <app>`,
+  showcase: `showcase — Public Showcases gallery ("分享作品")
+  showcase list [--mine] [--category C] [--access-mode open|approval|invite] [--q QUERY] [--order hot|new|likes|views] [--limit N] [--offset N]
+  showcase get <--slug SLUG | -a <app> [-s SITE]>
+  showcase share -a <app> [-s SITE] --title TITLE [--tagline TEXT] [--description MD | --description-file PATH] [--category C] [--tags t1,t2] [--access-mode open|approval|invite] [--status published|draft]
+  showcase delete -a <app> [-s SITE]
+  showcase media add -a <app> [-s SITE] --file PATH [--content-type MIME] [--caption TEXT]
+  showcase media delete <key> -a <app> [-s SITE]`,
 }
 
 export function configRoot() {
@@ -255,14 +264,16 @@ function parseFlags(argv) {
     '--prefix': 'prefix', '--content-type': 'contentType', '--content': 'content',
     '--encoding': 'encoding', '--out': 'outFile',
     '--method': 'method', '--sql': 'sql', '--source': 'source', '--schema': 'schema',
-    '--user-id': 'userId', '--atom-id': 'atomId', '--email': 'email', '--role': 'role',
+    '--user-id': 'userId', '--atom-id': 'atomId', '--email': 'email', '--role': 'role', '--label': 'label',
     '--url': 'url', '--auth-type': 'authType', '--auth-key': 'authKey', '--auth-secret': 'authSecret',
     '--auth-secret-env': 'authSecretEnv',
     '--methods': 'methods', '--builtin-tools': 'builtinTools',
     '--provider': 'provider', '--model': 'model',
     '--kind': 'kind', '--at': 'at', '--table': 'table', '--events': 'events',
     '-f': 'file', '--file': 'file', '--data-file': 'dataFile', '--json': 'jsonFlag',
-    '--base-url': 'baseUrl', '--account': 'account',
+    '--base-url': 'baseUrl', '--account': 'account', '--visibility': 'visibility',
+    '--tagline': 'tagline', '--description-file': 'descriptionFile', '--category': 'category',
+    '--access-mode': 'accessMode', '--q': 'q', '--order': 'order', '--caption': 'caption',
   }
   const numFlags = {
     '--limit': 'limit', '--offset': 'offset', '--timeout-ms': 'timeoutMs',
@@ -273,7 +284,7 @@ function parseFlags(argv) {
     '--filters': 'filters', '--sort': 'sort', '--columns': 'columns',
     '--updates': 'updates', '--keys': 'keys', '--body': 'body', '--query': 'query',
   }
-  const csvFlags = { '--primary-key': 'primaryKey', '--sources': 'sources' }
+  const csvFlags = { '--primary-key': 'primaryKey', '--sources': 'sources', '--users': 'users', '--roles': 'roles', '--tags': 'tags' }
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -291,6 +302,7 @@ function parseFlags(argv) {
     else if (a === '--force') opts.force = true
     else if (a === '--no-upgrade') opts.noUpgrade = true
     else if (a === '--count') opts.count = true
+    else if (a === '--mine') opts.mine = true
     else if (a === '--allow-insecure-http') opts.allowInsecureHttp = true
     else if (a === '--approve') opts.decision = 'approve'
     else if (a === '--reject') opts.decision = 'reject'
@@ -334,6 +346,20 @@ function normalizeEncoding(enc) {
   if (!enc) return undefined
   const low = String(enc).trim().toLowerCase()
   return low === 'utf-8' ? 'utf8' : low
+}
+
+function inferMediaContentType(filePath) {
+  const ext = path.extname(String(filePath || '')).toLowerCase()
+  switch (ext) {
+    case '.png': return 'image/png'
+    case '.jpg':
+    case '.jpeg': return 'image/jpeg'
+    case '.webp': return 'image/webp'
+    case '.gif': return 'image/gif'
+    case '.mp4': return 'video/mp4'
+    case '.webm': return 'video/webm'
+    default: return ''
+  }
 }
 
 async function readFileContent(filePath, explicitEncoding) {
@@ -644,9 +670,19 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
       if (sub2 === 'list') return { tool: 'list_app_roles', args: merge({ app }) }
       if (sub2 === 'set') {
         const name = requireVal(positionals[3] || extra.name, '<name>')
+        let labelVal
+        if (opts.label !== undefined) {
+          const rawLabel = String(opts.label).trim()
+          labelVal = rawLabel.startsWith('{') ? parseJsonArg(rawLabel, '--label') : opts.label
+        }
         return {
           tool: 'set_app_role',
-          args: merge({ app, name, ...(opts.description !== undefined ? { description: opts.description } : {}) }),
+          args: merge({
+            app,
+            name,
+            ...(labelVal !== undefined ? { label: labelVal } : {}),
+            ...(opts.description !== undefined ? { description: opts.description } : {}),
+          }),
         }
       }
       if (sub2 === 'assign') {
@@ -787,10 +823,27 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
           key,
           ...contentArgs,
           ...(opts.contentType ? { content_type: opts.contentType } : {}),
+          ...(opts.visibility ? { visibility: opts.visibility } : {}),
+          ...(opts.users ? { allowed_users: opts.users } : {}),
+          ...(opts.roles ? { allowed_roles: opts.roles } : {}),
         }),
       }
     }
-    throw new Error('usage: object <list|get|put|delete> --app <app>')
+    if (sub === 'acl') {
+      const key = requireVal(sub2 || extra.key, '<key>')
+      const visibility = requireVal(opts.visibility || extra.visibility, '--visibility <app|private|users|roles>')
+      return {
+        tool: 'set_object_acl',
+        args: merge({
+          app,
+          key,
+          visibility,
+          ...(opts.users ? { allowed_users: opts.users } : {}),
+          ...(opts.roles ? { allowed_roles: opts.roles } : {}),
+        }),
+      }
+    }
+    throw new Error('usage: object <list|get|put|acl|delete> --app <app>')
   }
 
   if (cmd === 'site') {
@@ -1007,6 +1060,97 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
     if (sub === 'promote') return { tool: 'promote_release', args: merge({ app, release: requireVal(sub2 || extra.release, '<release>') }) }
     if (sub === 'discard') return { tool: 'discard_release', args: merge({ app, release: requireVal(sub2 || extra.release, '<release>') }) }
     throw new Error('usage: release <list|create|promote|discard> --app <app>')
+  }
+
+  if (cmd === 'showcase') {
+    if (sub === 'list') {
+      return {
+        tool: 'list_showcases',
+        args: merge({
+          ...(opts.mine ? { mine: true } : {}),
+          ...(opts.category !== undefined ? { category: opts.category } : {}),
+          ...(opts.accessMode !== undefined ? { access_mode: opts.accessMode } : {}),
+          ...(opts.q !== undefined ? { q: opts.q } : {}),
+          ...(opts.order !== undefined ? { sort: opts.order } : {}),
+          ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+          ...(opts.offset !== undefined ? { offset: opts.offset } : {}),
+        }),
+      }
+    }
+    if (sub === 'get') {
+      const slug = opts.slug || extra.slug
+      if (slug) {
+        return { tool: 'get_showcase', args: merge({ slug }) }
+      }
+      const app = requireVal(opts.app || extra.app, '--slug or --app')
+      return {
+        tool: 'get_showcase',
+        args: merge({ app, ...(opts.site ? { site: opts.site } : {}) }),
+      }
+    }
+    if (sub === 'share') {
+      const app = requireVal(opts.app || extra.app, '--app')
+      const title = requireVal(opts.title || extra.title, '--title')
+      let descriptionMd = opts.description !== undefined ? opts.description : extra.description_md
+      if (opts.descriptionFile) {
+        descriptionMd = await readFile(path.resolve(opts.descriptionFile), 'utf8')
+      }
+      return {
+        tool: 'upsert_showcase',
+        args: merge({
+          app,
+          title,
+          ...(opts.site ? { site: opts.site } : {}),
+          ...(opts.tagline !== undefined ? { tagline: opts.tagline } : {}),
+          ...(descriptionMd !== undefined ? { description_md: descriptionMd } : {}),
+          ...(opts.category !== undefined ? { category: opts.category } : {}),
+          ...(opts.tags !== undefined ? { tags: opts.tags } : {}),
+          ...(opts.accessMode !== undefined ? { access_mode: opts.accessMode } : {}),
+          ...(opts.status !== undefined ? { status: opts.status } : {}),
+        }),
+      }
+    }
+    if (sub === 'delete') {
+      const app = requireVal(opts.app || extra.app, '--app')
+      return {
+        tool: 'delete_showcase',
+        args: merge({ app, ...(opts.site ? { site: opts.site } : {}) }),
+      }
+    }
+    if (sub === 'media') {
+      const app = requireVal(opts.app || extra.app, '--app')
+      if (sub2 === 'add') {
+        const filePath = requireVal(opts.file, '--file')
+        const buf = await readFile(path.resolve(filePath))
+        const maxMediaBytes = 30 * 1024 * 1024
+        if (buf.byteLength > maxMediaBytes) {
+          throw new Error(`media file exceeds 30 MiB limit (${buf.byteLength} bytes)`)
+        }
+        const contentType = opts.contentType || inferMediaContentType(filePath)
+        if (!contentType) {
+          throw new Error(`cannot infer media content-type for "${filePath}"; pass --content-type (image/png|image/jpeg|image/webp|image/gif|video/mp4|video/webm)`)
+        }
+        return {
+          tool: 'upload_showcase_media',
+          args: merge({
+            app,
+            ...(opts.site ? { site: opts.site } : {}),
+            content_base64: buf.toString('base64'),
+            content_type: contentType,
+            ...(opts.caption !== undefined ? { caption: opts.caption } : {}),
+          }),
+        }
+      }
+      if (sub2 === 'delete') {
+        const key = requireVal(positionals[3] || extra.key, '<key>')
+        return {
+          tool: 'delete_showcase_media',
+          args: merge({ app, ...(opts.site ? { site: opts.site } : {}), key }),
+        }
+      }
+      throw new Error('usage: showcase media <add|delete> --app <app>')
+    }
+    throw new Error('usage: showcase <list|get|share|delete|media> ...')
   }
 
   throw new Error(`unknown command "${cmd}". Run with --help for usage.`)

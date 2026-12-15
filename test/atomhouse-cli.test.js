@@ -185,6 +185,17 @@ test('resource commands (workspace, app, table, sql, object, site, fn, release) 
     assert.equal(objRes.args.content, 'hi atomhouse')
     assert.equal(objRes.args.encoding, 'utf8')
 
+    const objVis = await runOk(['object', 'put', 'docs/priv.txt', '--content', 'sec', '-a', 'demo', '--visibility', 'users', '--users', 'alice,bob'])
+    assert.equal(objVis.tool, 'put_object')
+    assert.equal(objVis.args.visibility, 'users')
+    assert.deepEqual(objVis.args.allowed_users, ['alice', 'bob'])
+
+    const objAcl = await runOk(['object', 'acl', 'docs/priv.txt', '-a', 'demo', '--visibility', 'roles', '--roles', 'editor,admin'])
+    assert.equal(objAcl.tool, 'set_object_acl')
+    assert.equal(objAcl.args.key, 'docs/priv.txt')
+    assert.equal(objAcl.args.visibility, 'roles')
+    assert.deepEqual(objAcl.args.allowed_roles, ['editor', 'admin'])
+
     const sitePub = await runOk(['site', 'publish', '-a', 'demo', '--slug', 'portal', '--title', 'Portal', '--index-file', 'main.html'])
     assert.equal(sitePub.tool, 'publish_site')
     assert.equal(sitePub.args.slug, 'portal')
@@ -779,5 +790,124 @@ test('site download writes single file and --all writes full site tree', async (
     if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
     else process.env.ATOMHOUSE_TOKEN = prevTok
     await rm(outRoot, { recursive: true, force: true })
+  }
+})
+
+test('showcase subcommands map to MCP showcase tools', async () => {
+  const workDir = await mkdtemp(path.join(tmpdir(), 'ah-showcase-cli-'))
+  const mdFile = path.join(workDir, 'SHOWCASE.md')
+  const imgFile = path.join(workDir, 'preview.png')
+  await writeFile(mdFile, '# Demo\nMarkdown body')
+  await writeFile(imgFile, Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'test_tok'
+  const calls = []
+  const mockFetch = async (_url, init = {}) => {
+    const body = JSON.parse(init.body)
+    calls.push({ tool: body.params.name, args: body.params.arguments })
+    return new Response(
+      JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { structuredContent: { ok: true } } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+  }
+
+  try {
+    await runCli(
+      ['showcase', 'share', '-a', 'demo', '-s', 'web', '--title', 'My Demo', '--tagline', 'Pitch', '--description-file', mdFile, '--category', 'ai', '--tags', 'ai,tools', '--access-mode', 'approval', '--status', 'published', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['showcase', 'media', 'add', '-a', 'demo', '--file', imgFile, '--caption', 'Screen 1', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['showcase', 'media', 'delete', 'abc123.png', '-a', 'demo', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['showcase', 'list', '--mine', '--category', 'tools', '--order', 'new', '--q', 'demo', '--limit', '12', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['showcase', 'get', '--slug', 'my-demo', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['showcase', 'delete', '-a', 'demo', '-s', 'web', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+
+    assert.equal(calls.length, 6)
+    assert.deepEqual(calls[0], {
+      tool: 'upsert_showcase',
+      args: {
+        app: 'demo',
+        site: 'web',
+        title: 'My Demo',
+        tagline: 'Pitch',
+        description_md: '# Demo\nMarkdown body',
+        category: 'ai',
+        tags: ['ai', 'tools'],
+        access_mode: 'approval',
+        status: 'published',
+      },
+    })
+    assert.deepEqual(calls[1], {
+      tool: 'upload_showcase_media',
+      args: {
+        app: 'demo',
+        content_base64: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64'),
+        content_type: 'image/png',
+        caption: 'Screen 1',
+      },
+    })
+    assert.deepEqual(calls[2], {
+      tool: 'delete_showcase_media',
+      args: { app: 'demo', key: 'abc123.png' },
+    })
+    assert.deepEqual(calls[3], {
+      tool: 'list_showcases',
+      args: { mine: true, category: 'tools', sort: 'new', q: 'demo', limit: 12 },
+    })
+    assert.deepEqual(calls[4], {
+      tool: 'get_showcase',
+      args: { slug: 'my-demo' },
+    })
+    assert.deepEqual(calls[5], {
+      tool: 'delete_showcase',
+      args: { app: 'demo', site: 'web' },
+    })
+
+    calls.length = 0
+    await runCli(
+      ['app', 'role', 'set', 'teacher', '-a', 'demo', '--label', '{"zh":"老师","en":"Teacher"}', '--description', 'Grade submissions', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['app', 'role', 'set', 'viewer', '-a', 'demo', '--label', '只读成员', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    assert.deepEqual(calls[0], {
+      tool: 'set_app_role',
+      args: {
+        app: 'demo',
+        name: 'teacher',
+        label: { zh: '老师', en: 'Teacher' },
+        description: 'Grade submissions',
+      },
+    })
+    assert.deepEqual(calls[1], {
+      tool: 'set_app_role',
+      args: {
+        app: 'demo',
+        name: 'viewer',
+        label: '只读成员',
+      },
+    })
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(workDir, { recursive: true, force: true })
   }
 })

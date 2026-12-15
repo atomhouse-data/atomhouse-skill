@@ -15,8 +15,8 @@ Use `owner_id` / `{user_id}` in tables rather than email (emails can be reassign
 ```bash
 CLI="<skill-dir>/scripts/atomhouse.mjs"
 
-# Define a scoped role (row filter + column allowlist)
-node "$CLI" app role set reader -a my-app --description "Read own notes only" \
+# Define a scoped role (row filter + column allowlist; pass --label for localized display names, e.g. Chinese)
+node "$CLI" app role set reader -a my-app --label '{"zh":"只读成员","en":"Reader"}' --description "Read own notes only" \
   --json '{"tables":[{"table":"notes","can_read":true,"can_write":false,"read_filter":"owner_id = {user_id}","read_columns":["id","title","created_at"]}]}'
 
 # List roles, assign, or revoke (by --email, --atom-id, or --user-id)
@@ -29,11 +29,18 @@ node "$CLI" app role revoke -a my-app --email alice@example.com
 > - `app role assign` **only grants or replaces** a role — it **never revokes** access. Never run `assign admin` to clean up; use `app role revoke` (and `workspace member remove` to remove workspace membership).
 > - If a column referenced by `read_filter` (`owner_id = {user_id}`) is `NULL`, the row matches nobody. Ensure inserts/triggers populate `owner_id` (`NOT NULL`).
 
-### Object Storage Security (App-Level, Not Row-Level)
+### Object Storage ACL (`owner_id` + `visibility`)
 
-> **Warning:** `GET /objects/{key}` checks **app-level** access only — it has **no** row-level filter. Any signed-in app member who knows or guesses another user's `key` can download it.
-> - **Safe pattern 1 (unguessable keys):** store objects under random UUID keys (e.g. `uploads/${crypto.randomUUID()}-${ext}`) rather than predictable `uploads/${row_id}.pdf`.
-> - **Safe pattern 2 (owner-checked proxy):** return objects through a JS function (`fn call` / `POST /fn/{name}`) that verifies `owner_id === atomhouse.caller().user_id` before calling `atomhouse.objects.get(key)`.
+Every stored object carries `owner_id`, `visibility` (`app` | `private` | `users` | `roles`), `allowed_users`, and `allowed_roles`:
+- **`app`** (default): all app members with read access can list and download.
+- **`private`**: only `owner_id` and workspace/app `admin` can read, overwrite, delete, or change ACL.
+- **`users`**: `owner_id`, admins, and listed `allowed_users` (`user_id`, `atom_id`, or `email` resolved to `user_id`) can read; only owner/admin can overwrite/delete/update ACL.
+- **`roles`**: `owner_id`, admins, and members holding any role in `allowed_roles` can read.
+
+```bash
+node "$CLI" object put receipts/u1.pdf --file ./u1.pdf -a my-app --visibility private
+node "$CLI" object acl receipts/u1.pdf -a my-app --visibility users --users alice01,bob@example.com
+```
 
 ## 3. Access Requests & Invitations
 
@@ -49,16 +56,19 @@ To add an existing user to the workspace via CLI: `node "$CLI" workspace member 
 
 ## 4. Verifying Permissions with a Test Account
 
-Borrow the workspace's throwaway test account (30m lease) to verify sign-in and role scoping, then clean up **in order** (`app role revoke` → `workspace member remove` → `workspace test-account return`):
+Borrow the workspace's throwaway test account (30m lease) to verify sign-in and role scoping, then clean up **in order** (`app role revoke` → `workspace member remove` → `token clear` → `workspace test-account return`):
+
+> **Mandatory cleanup:** The test account is shared and reused by subsequent sessions. After finishing debugging/verification, you **must** revoke every app role you granted it, remove it from workspace membership, clear any temporary CLI token, and return the test account — never leave leftover roles or memberships behind.
 
 ```bash
 node "$CLI" workspace test-account borrow [-w <ws>]
 # Run commands as a separate account without touching the primary token:
 printf '%s' "$TEST_TOKEN" | node "$CLI" token set --account test
 node "$CLI" whoami --account test   # prints account.id, atom_id, email
-# Clean up before returning:
+# Clean up before returning (required):
 node "$CLI" app role revoke -a my-app --atom-id <test-atom-id>
 node "$CLI" workspace member remove --atom-id <test-atom-id> [-w <ws>]
+node "$CLI" token clear --account test
 node "$CLI" workspace test-account return [-w <ws>]
 ```
 

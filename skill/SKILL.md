@@ -1,6 +1,6 @@
 ---
 name: atomhouse
-version: 0.7.2
+version: 0.7.3
 description: "Build a working web app on atomhouse, a self-hosted data platform: create an app, design tables, query them with DuckDB SQL, add JS functions and scheduled or row-change triggers, store objects, publish a static site, and scope rows and columns per user. Configure the built-in AI agent with a workspace model, built-in tools, AI-trigger functions, external MCP servers (static token or OAuth), and per-app tool allowlists. Use when the user mentions atomhouse, or asks for a website, backend, form app or admin panel *with accounts and a database*, an AI agent or MCP-backed app, or wants to create tables, query data, configure an agent or publish a page on this platform. Not for a static page with no data behind it."
 triggers: ["atomhouse", "build a web app with accounts and a database", "create tables and query data", "build a form app or admin panel", "configure a built-in AI agent or MCP tools", "publish a static site"]
 ---
@@ -40,7 +40,7 @@ node "$CLI" claim <USER-CODE> --wait               # same-IP claim (polls 6s up 
 ```
 
 - **`-w / --workspace <slug>`**: **Optional everywhere** — defaults to your default workspace; pass `-w` to target another workspace.
-- **`-a / --app <slug>`**: **Required for all in-app resources** (`app update/ai/access/role`, `table`, `sql`, `object`, `site`, `fn`, `release`). Omitted for `login`, `claim`, `whoami`, `token`, `workspace *`, and `app create`.
+- **`-a / --app <slug>`**: **Required for all in-app resources** (`app update/ai/access/role`, `table`, `sql`, `object`, `site`, `fn`, `release`, `showcase share/delete/media`). Omitted for `login`, `claim`, `whoami`, `token`, `workspace *`, `app create`, `showcase list`, and `showcase get --slug`.
 - Run `node "$CLI" capabilities` before relying on newer/optional tools (older self-hosted servers may not support every command; e.g. `app update` returns `unknown tool "update_app"` if unsupported).
 - `whoami` and `workspace info` automatically check `skill_version` and upgrade the skill from the server if a newer version is available (disable via `ATOMHOUSE_NO_AUTO_UPGRADE=1` or `--no-upgrade`; or run `node "$CLI" upgrade [--check]` manually).
 - Run `node "$CLI" <resource> --help` anytime to see `<required>` vs `[optional]` flags.
@@ -56,6 +56,7 @@ node "$CLI" claim <USER-CODE> --wait               # same-IP claim (polls 6s up 
 | **Functions & Triggers** | `fn` | Deploy, dry-run test, and invoke JS functions; expose functions as AI tools (`ai-tool`); schedule interval/daily/weekly/monthly or row-change triggers |
 | **Built-in AI** | `app ai`, `fn ai-tool` | Read/update app AI provider/model, built-in tool allowlist, external MCP servers, step limit, and custom function AI tools |
 | **Sites, Domains & HTTP** | `site`, `release` | Publish static sites, upload files, manage preview/live releases, bind custom domains (`domain`), allowlist browser `fetch` (`origins`), seal server-side API secrets (`connection`) |
+| **Showcases** | `showcase` | Share published sites to the public `/showcases` gallery, upload screenshots/videos, browse or inspect showcases |
 
 ## 5. Core CLI Workflows
 
@@ -101,8 +102,11 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
      --json '{"tables":[{"table":"notes","can_read":true,"can_write":false,"read_filter":"owner_id = {user_id}"}]}'
    node "$CLI" app access list -a myapp --status pending
    node "$CLI" app access review <request-id> -a myapp --approve
-   # Optional: borrow a throwaway workspace account to test sign-in & permissions, then return it:
+   # Optional: borrow a throwaway workspace account to test sign-in & permissions.
+   # IMPORTANT: after testing, you MUST revoke app roles, remove workspace membership, and return it:
    node "$CLI" workspace test-account borrow [-w <ws>]
+   node "$CLI" app role revoke -a myapp --atom-id <test-atom-id>
+   node "$CLI" workspace member remove --atom-id <test-atom-id> [-w <ws>]
    node "$CLI" workspace test-account return [-w <ws>]
    ```
 
@@ -118,6 +122,7 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
    - **Serverless JS functions & triggers**: deploy/test/call JS endpoints (`fn deploy|test|call`) and schedule interval/daily/row-change triggers (`fn trigger create`) — details in [reference/functions.md](reference/functions.md).
    - **Built-in AI agent & AI tools**: select workspace provider/model, built-in tools & external MCP (`app ai get|set`), and expose app functions as AI tools (`fn ai-tool`) — details in [reference/ai.md](reference/ai.md).
    - **External HTTP, custom domains & release versioning**: allowlist browser `fetch` origins (`site origins set|clear`), seal server-side API secrets (`site connection set`), bind custom domains (`site domain add|verify`), and manage draft/live releases (`release create|promote|discard`) — details in [reference/hosting-advanced.md](reference/hosting-advanced.md).
+   - **Public Showcases ("分享作品")**: share a published site to `/showcases` (`showcase share|media|list|get|delete`) — details in [reference/showcases.md](reference/showcases.md).
 
 ## 6. Generated App REST API (Quick Rules)
 
@@ -149,4 +154,5 @@ Resolve links against this `SKILL.md` directory (not your project cwd):
 | [reference/ai.md](reference/ai.md) | configuring built-in AI, `atomhouse.ai.chat`/`.agent`, or external MCP OAuth |
 | [reference/access.md](reference/access.md) | designing multi-user app roles, row/column policies, invitations, or debugging 403s |
 | [reference/hosting-advanced.md](reference/hosting-advanced.md) | using draft/live releases, external API connections, or custom domains |
+| [reference/showcases.md](reference/showcases.md) | sharing a published site to `/showcases` or browsing the public showcase gallery |
 | [reference/mcp-fallback.md](reference/mcp-fallback.md) | Node 14+ is unavailable and you must fall back to `curl` + `/api/v1/mcp` |

@@ -82,7 +82,7 @@ node scripts/atomhouse.mjs app access review req_123 -a feedback --approve --not
 # App roles (row & column policies)
 # Note: `assign` ONLY grants or replaces a role — it NEVER revokes access. Use `revoke` to remove.
 node scripts/atomhouse.mjs app role list -a feedback
-node scripts/atomhouse.mjs app role set member_own -a feedback --description "Read/write own rows" \
+node scripts/atomhouse.mjs app role set member_own -a feedback --label '{"zh":"普通成员","en":"Member"}' --description "Read/write own rows" \
   --json '{"tables":[{"table":"items","can_read":true,"can_write":true,"read_filter":"owner_id = {user_id}","write_filter":"owner_id = {user_id}"}]}'
 node scripts/atomhouse.mjs app role assign member_own -a feedback --email alice@example.com
 node scripts/atomhouse.mjs app role assign member_own -a feedback --atom-id alice01
@@ -130,7 +130,9 @@ node scripts/atomhouse.mjs sql "ALTER TABLE items ADD COLUMN done BOOLEAN DEFAUL
 ```bash
 node scripts/atomhouse.mjs object list -a feedback --prefix exports/ --limit 50
 node scripts/atomhouse.mjs object put exports/summary.txt --file ./summary.txt -a feedback --content-type text/plain
-node scripts/atomhouse.mjs object put notes/hello.txt --content "hello world" -a feedback
+node scripts/atomhouse.mjs object put private/note.txt --content "secret" -a feedback --visibility private
+node scripts/atomhouse.mjs object put shared/doc.txt --content "team" -a feedback --visibility users --users alice01,bob@example.com
+node scripts/atomhouse.mjs object acl shared/doc.txt -a feedback --visibility roles --roles editor,reviewer
 node scripts/atomhouse.mjs object get exports/summary.txt -a feedback --out ./downloaded-summary.txt
 node scripts/atomhouse.mjs object delete exports/summary.txt -a feedback
 ```
@@ -201,4 +203,28 @@ node scripts/atomhouse.mjs release list -a feedback
 node scripts/atomhouse.mjs release create -a feedback --note "v2 preview"
 node scripts/atomhouse.mjs release promote v2 -a feedback
 node scripts/atomhouse.mjs release discard v2 -a feedback
+```
+
+---
+
+## `showcase`
+
+```bash
+# Share a published site to /showcases ("分享作品")
+node scripts/atomhouse.mjs showcase share -a feedback --title "Customer Feedback Wall" \
+  --tagline "Collect and triage user feedback" --category productivity \
+  --tags feedback,saas --access-mode open --description-file ./SHOWCASE.md
+
+# Upload screenshots / demo videos (max 10 items: 5 MiB images, 30 MiB videos)
+node scripts/atomhouse.mjs showcase media add -a feedback --file ./screenshot.png --caption "Main board"
+node scripts/atomhouse.mjs showcase media delete <key> -a feedback
+
+# Browse or inspect showcases
+node scripts/atomhouse.mjs showcase list --category productivity --order hot --limit 10
+node scripts/atomhouse.mjs showcase list --mine
+node scripts/atomhouse.mjs showcase get -a feedback
+node scripts/atomhouse.mjs showcase get --slug <showcase-slug>
+
+# Remove showcase
+node scripts/atomhouse.mjs showcase delete -a feedback
 ```

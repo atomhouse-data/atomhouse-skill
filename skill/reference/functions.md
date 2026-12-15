@@ -59,7 +59,7 @@ Run a function automatically without an external scheduler:
 
 | | Object storage (`object put/get/list/delete`) | Site files (`site upload`) |
 |---|---|---|
-| Access | Caller's app permissions only (no public URL, **no row-level isolation** — see [access.md](access.md)) | **Anyone with the site URL** |
+| Access | Per-object ACL (`app`, `private`, `users`, `roles`) + app permissions (see [access.md](access.md)) | **Anyone with the site URL** |
 | Use for | User uploads, receipts, avatars, private reports | HTML, JS, CSS, public assets |
 
 Text uses UTF-8; binary uses base64 (`atomhouse.mjs object put` detects automatically, `--out` decodes on download).

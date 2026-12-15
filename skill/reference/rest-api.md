@@ -83,8 +83,9 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 | `GET` | `/tables/{table}/export?format=csv` | — | CSV download |
 | `POST` | `/import?table={table}` | multipart `FormData` (`file`) | `{rows_imported}` |
 | `POST` | `/fn/{name}` | JSON payload for your function | function response |
-| `GET` | `/objects/{key}` | — | stored file (permission-checked) |
-| `POST` | `/objects?key={key}` | multipart `FormData` (`file`) | `{key, size, url}` |
+| `GET` | `/objects/{key}` | — | stored file (ACL-checked: `app`/`private`/`users`/`roles`) |
+| `POST` | `/objects?key={key}&visibility={app\|private\|users\|roles}` | multipart `FormData` (`file`), optional `&allowed_users=u1,u2&allowed_roles=r1` | `{key, size, owner_id, visibility, allowed_users, allowed_roles, url}` |
+| `PATCH` | `/objects/{key}` | `{"visibility":"users","allowed_users":[...],"allowed_roles":[...]}` | updated object metadata & ACL |
 | `POST` | `/ai` | AI chat payload | assistant reply / stream |
 
 - **Filter operators** (`?filter=col:op:val`, comma-separated or repeated): `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts_with`, `in` (`a|b`), `not_in` (`a|b`), `is_null`, `is_not_null`.
