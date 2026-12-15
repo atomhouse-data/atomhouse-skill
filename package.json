@@ -37,6 +37,14 @@
     "workbuddy"
   ],
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/atomhouse-data/atomhouse-skill.git"
+  },
+  "homepage": "https://github.com/atomhouse-data/atomhouse-skill#readme",
+  "bugs": {
+    "url": "https://github.com/atomhouse-data/atomhouse-skill/issues"
+  },
   "dependencies": {
     "fflate": "^0.8.2"
   },
