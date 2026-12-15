@@ -13,8 +13,45 @@ export function configRoot() {
 }
 
 export function credentialPath(account = 'default') {
-  const safe = String(account).replace(/[^a-zA-Z0-9._@-]/g, '_')
+  const safe = String(account || 'default')
+    .replace(/[^a-zA-Z0-9._@-]/g, '_')
+    .replace(/^\.+/, (m) => '_'.repeat(m.length)) || 'default'
   return path.join(configRoot(), 'credentials', `${safe}.token`)
+}
+
+function configJsonPath() {
+  return path.join(configRoot(), 'config.json')
+}
+
+export async function readAccountOrigin(account = 'default') {
+  try {
+    const raw = await readFile(configJsonPath(), 'utf8')
+    const cfg = JSON.parse(raw)
+    const entry = cfg?.accounts?.[account]
+    if (entry?.origin) return entry.origin
+    if (entry?.baseUrl) return new URL(entry.baseUrl).origin
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
+export async function saveAccountBaseUrl(account = 'default', baseUrl) {
+  const origin = new URL(baseUrl).origin
+  let cfg = {}
+  try {
+    const raw = await readFile(configJsonPath(), 'utf8')
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object') cfg = parsed
+  } catch {
+    cfg = {}
+  }
+  if (!cfg.accounts || typeof cfg.accounts !== 'object') cfg.accounts = {}
+  cfg.accounts[account] = { ...(cfg.accounts[account] || {}), baseUrl, origin }
+  await mkdir(configRoot(), { recursive: true, mode: 0o700 })
+  await chmod(configRoot(), 0o700).catch(() => {})
+  await writeFile(configJsonPath(), JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 })
+  await chmod(configJsonPath(), 0o600).catch(() => {})
 }
 
 export async function saveToken(token, { account = 'default' } = {}) {

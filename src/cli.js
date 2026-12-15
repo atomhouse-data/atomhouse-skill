@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { unzipSync } from 'fflate'
 import { resolveTarget, targetNames, writeGenericEntry } from './targets.js'
-import { credentialPath, readToken, removeToken, saveToken } from './credentials.js'
+import { credentialPath, readAccountOrigin, readToken, removeToken, saveAccountBaseUrl, saveToken } from './credentials.js'
 import { runCli as runBundledCli } from '../skill/scripts/atomhouse.mjs'
 
 const help = `atomhouse-skill — install the AtomHouse skill
@@ -52,7 +52,7 @@ export function skillsDir({ project = false, dir } = {}) {
 }
 
 export function parseArgs(argv) {
-  const args = { command: argv[0] || 'add', force: false, yes: false, project: false }
+  const args = { command: argv[0] || 'add', force: false, yes: false, project: false, allowInsecureHttp: false }
   if (args.command === '-h' || args.command === '--help' || args.command === 'help') {
     args.command = 'help'
     return args
@@ -86,6 +86,7 @@ export function parseArgs(argv) {
     else if (arg.startsWith('--account=')) args.account = arg.slice('--account='.length)
     else if (arg === '--project') args.project = true
     else if (arg === '--force') args.force = true
+    else if (arg === '--allow-insecure-http') args.allowInsecureHttp = true
     else if (arg === '--yes' || arg === '-y') args.yes = true
     else if (arg === '-h' || arg === '--help') args.command = 'help'
     else throw new Error(`unknown option "${arg}"`)
@@ -93,7 +94,7 @@ export function parseArgs(argv) {
   return args
 }
 
-function validateBaseUrl(raw) {
+export function validateBaseUrl(raw, { allowInsecureHttp = false } = {}) {
   let url
   try {
     url = new URL(raw)
@@ -102,6 +103,10 @@ function validateBaseUrl(raw) {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error('base URL must be http:// or https://')
+  }
+  const isLoopback = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname.toLowerCase())
+  if (url.protocol === 'http:' && !isLoopback && !allowInsecureHttp) {
+    throw new Error(`refusing plaintext http:// for non-local host "${url.hostname}" (use https:// or --allow-insecure-http)`)
   }
   if (url.username || url.password) {
     throw new Error('base URL must not contain credentials')
@@ -169,13 +174,25 @@ async function install({ baseUrl, targetRoot, force, targetKind }) {
   }
   const archive = unzipSync(bytes)
   const skill = extractSkill(archive)
+  const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+  let totalBytes = 0
+  for (const [, body] of skill.files) {
+    totalBytes += body?.byteLength ?? 0
+    if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
+      throw new Error('the downloaded archive exceeds maximum uncompressed size (50 MiB)')
+    }
+  }
   const target = path.join(targetRoot, skill.name)
   if ((await stat(target).catch(() => null)) && !force) {
     throw new Error(`${target} already exists; pass --force to replace it`)
   }
   await rm(target, { recursive: true, force: true })
+  const resolvedRoot = path.resolve(targetRoot)
   for (const [entry, body] of skill.files) {
-    const destination = path.join(targetRoot, entry)
+    const destination = path.resolve(resolvedRoot, entry)
+    if (!destination.startsWith(resolvedRoot + path.sep)) {
+      throw new Error(`unsafe archive entry: ${entry}`)
+    }
     await mkdir(path.dirname(destination), { recursive: true })
     await writeFile(destination, body, { mode: 0o644 })
   }
@@ -190,7 +207,7 @@ async function install({ baseUrl, targetRoot, force, targetKind }) {
  * token is written to the same private credential file the MCP client reads, never printed.
  */
 async function login(args) {
-  const baseUrl = validateBaseUrl(args.baseUrl || 'https://atomhouse.cn')
+  const baseUrl = validateBaseUrl(args.baseUrl || 'https://atomhouse.cn', { allowInsecureHttp: args.allowInsecureHttp })
   const account = args.account || 'default'
   const started = await postJson(`${baseUrl}/api/v1/auth/device`, {
     client_name: 'atomhouse-skill',
@@ -213,6 +230,7 @@ async function login(args) {
     if (poll.status === 'approved') {
       if (!poll.access_token) throw new Error('approval returned no access token')
       const file = await saveToken(poll.access_token, { account })
+      await saveAccountBaseUrl(account, baseUrl)
       console.log(`Signed in. Token saved to ${file} (mode 600).`)
       return
     }
@@ -249,7 +267,7 @@ async function doctor(args) {
   const root = resolved.root
   const target = path.join(root, 'atomhouse')
   const skillFile = path.join(target, 'SKILL.md')
-  const baseUrl = args.baseUrl ? validateBaseUrl(args.baseUrl) : 'https://atomhouse.cn'
+  const baseUrl = args.baseUrl ? validateBaseUrl(args.baseUrl, { allowInsecureHttp: args.allowInsecureHttp }) : 'https://atomhouse.cn'
   let failed = false
   const check = (ok, message) => {
     console.log(`${ok ? '✓' : '✗'} ${message}`)
@@ -268,25 +286,32 @@ async function doctor(args) {
   } catch (error) {
     check(false, `${baseUrl}/healthz: ${error.message}`)
   }
-  const token = await readToken({ account: args.account })
+  const account = args.account || 'default'
+  const token = await readToken({ account })
   if (!token) {
     console.log('• No token found; run: npx atomhouse-skill login')
   } else {
-    try {
-      const me = await fetch(`${baseUrl}/api/v1/auth/me`, {
-        headers: { authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(15_000),
-      })
-      check(me.ok, me.ok ? 'token accepted; account identity confirmed' : 'token rejected; obtain a new one')
-    } catch (error) {
-      check(false, `auth check failed: ${error.message}`)
+    const savedOrigin = await readAccountOrigin(account)
+    const targetOrigin = new URL(baseUrl).origin
+    if (!process.env.ATOMHOUSE_TOKEN && savedOrigin && savedOrigin !== targetOrigin) {
+      check(false, `stored token for account "${account}" is bound to ${savedOrigin}, not ${targetOrigin}`)
+    } else {
+      try {
+        const me = await fetch(`${baseUrl}/api/v1/auth/me`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15_000),
+        })
+        check(me.ok, me.ok ? 'token accepted; account identity confirmed' : 'token rejected; obtain a new one')
+      } catch (error) {
+        check(false, `auth check failed: ${error.message}`)
+      }
     }
   }
   if (failed) process.exitCode = 1
 }
 
 function chooseBaseUrl(args) {
-  return args.baseUrl ? validateBaseUrl(args.baseUrl) : ''
+  return args.baseUrl ? validateBaseUrl(args.baseUrl, { allowInsecureHttp: args.allowInsecureHttp }) : ''
 }
 
 const MCP_ONLY_CONFIG = `{

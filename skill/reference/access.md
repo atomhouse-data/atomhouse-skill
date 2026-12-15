@@ -19,10 +19,11 @@ CLI="<skill-dir>/scripts/atomhouse.mjs"
 node "$CLI" app role set reader -a my-app --label '{"zh":"只读成员","en":"Reader"}' --description "Read own notes only" \
   --json '{"tables":[{"table":"notes","can_read":true,"can_write":false,"read_filter":"owner_id = {user_id}","read_columns":["id","title","created_at"]}]}'
 
-# List roles, assign, or revoke (by --email, --atom-id, or --user-id)
+# List roles, assign, revoke, or delete (default `member` can be deleted once custom roles exist; `admin` cannot)
 node "$CLI" app role list -a my-app
 node "$CLI" app role assign reader -a my-app --email alice@example.com
 node "$CLI" app role revoke -a my-app --email alice@example.com
+node "$CLI" app role delete member -a my-app
 ```
 
 > **Pitfalls:**

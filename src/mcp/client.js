@@ -46,6 +46,7 @@ export class AtomHouseMcp {
   #fetch
   #timeoutMs
   #workspace
+  #allowInsecureHttp
   #nextId = 1
 
   constructor({
@@ -54,8 +55,22 @@ export class AtomHouseMcp {
     fetch: fetchImpl = globalThis.fetch,
     timeoutMs = 60_000,
     workspace,
+    allowInsecureHttp = false,
   } = {}) {
     if (!baseUrl) throw new Error('baseUrl is required')
+    let parsedUrl
+    try {
+      parsedUrl = new URL(baseUrl)
+    } catch {
+      throw new Error(`not a URL: ${baseUrl}`)
+    }
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      throw new Error('baseUrl must be http:// or https://')
+    }
+    const isLoopback = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(parsedUrl.hostname.toLowerCase())
+    if (parsedUrl.protocol === 'http:' && !isLoopback && !allowInsecureHttp) {
+      throw new Error(`refusing plaintext http:// for non-local host "${parsedUrl.hostname}" (use https:// or allowInsecureHttp: true)`)
+    }
     if (!token) {
       throw new McpError(
         'an AtomHouse token is required; set ATOMHOUSE_TOKEN or pass { token }',
@@ -70,6 +85,7 @@ export class AtomHouseMcp {
     this.#fetch = fetchImpl
     this.#timeoutMs = timeoutMs
     this.#workspace = workspace
+    this.#allowInsecureHttp = allowInsecureHttp
   }
 
   get endpoint() {
@@ -87,6 +103,7 @@ export class AtomHouseMcp {
       fetch: this.#fetch,
       timeoutMs: this.#timeoutMs,
       workspace,
+      allowInsecureHttp: this.#allowInsecureHttp,
     })
   }
 

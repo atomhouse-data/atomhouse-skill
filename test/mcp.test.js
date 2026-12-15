@@ -96,3 +96,16 @@ test('JSON-RPC errors carry the server code', async () => {
     })
   })
 })
+
+test('AtomHouseMcp rejects non-local http:// unless allowInsecureHttp is true', () => {
+  assert.throws(
+    () => new AtomHouseMcp({ baseUrl: 'http://evil.example.com', token: 't' }),
+    /plaintext http:\/\//,
+  )
+  assert.doesNotThrow(
+    () => new AtomHouseMcp({ baseUrl: 'http://127.0.0.1:8080', token: 't' }),
+  )
+  assert.doesNotThrow(
+    () => new AtomHouseMcp({ baseUrl: 'http://evil.example.com', token: 't', allowInsecureHttp: true }).withWorkspace('ws'),
+  )
+})

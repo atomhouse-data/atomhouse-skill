@@ -23,7 +23,7 @@ Auth:
 
 Resources:
   workspace  info | query <sql> | test-account <borrow|return> | member <add|remove>
-  app        create <name> | update | ai <get|set> | access <request|list|review> | role <list|set|assign|revoke>
+  app        create <name> | update | ai <get|set> | access <request|list|review> | role <list|set|assign|revoke|delete>
   table      list | describe <t> | create <t> | drop <t> | read <t> | insert <t> | update <t> | delete <t> | model <list|create>
   sql        <query>
   object     list | get <key> | put <key> | acl <key> | delete <key>
@@ -59,7 +59,8 @@ const RESOURCE_HELP = {
   app role list -a <app>
   app role set <name> -a <app> [--label TEXT|JSON] [--description D] [--json/--data-file]
   app role assign <role> -a <app> <--user-id ID | --atom-id ID | --email EMAIL>
-  app role revoke        -a <app> <--user-id ID | --atom-id ID | --email EMAIL>`,
+  app role revoke        -a <app> <--user-id ID | --atom-id ID | --email EMAIL>
+  app role delete <name> -a <app>`,
   table: `table — Table, rows & model commands
   table list -a <app>
   table describe <table> -a <app>
@@ -89,7 +90,7 @@ const RESOURCE_HELP = {
   site origins set <origin1,origin2> -a <app> [-s SITE]
   site origins clear -a <app> [-s SITE]
   site connection list -a <app> [-s SITE]
-  site connection set <name> -a <app> [-s SITE] --url URL [--auth-type T] [--auth-key K] [--auth-secret-env VAR | --auth-secret S] [--methods GET,POST] [--timeout-ms N] [--enable|--disable]
+  site connection set <name> -a <app> [-s SITE] --url URL [--auth-type T] [--auth-key K] [--auth-secret-env VAR] [--methods GET,POST] [--timeout-ms N] [--enable|--disable]
   site connection delete <name> -a <app> [-s SITE]
   site domain list -a <app> [-s SITE]
   site domain add <domain> -a <app> [-s SITE] [--icp NOTE]
@@ -125,7 +126,9 @@ export function configRoot() {
 }
 
 export function credentialPath(account = 'default') {
-  const safe = String(account || 'default').replace(/[^a-zA-Z0-9._@-]/g, '_')
+  const safe = String(account || 'default')
+    .replace(/[^a-zA-Z0-9._@-]/g, '_')
+    .replace(/^\.+/, (m) => '_'.repeat(m.length)) || 'default'
   return path.join(configRoot(), 'credentials', `${safe}.token`)
 }
 
@@ -212,6 +215,48 @@ function promptQuestion(stdin, stderr, label) {
       rl.close()
       resolve(answer)
     })
+  })
+}
+
+function promptSecret(stdin, stderr, label) {
+  if (typeof stdin.setRawMode !== 'function') {
+    return promptQuestion(stdin, stderr, label)
+  }
+  return new Promise((resolve, reject) => {
+    stderr.write(label)
+    const wasRaw = Boolean(stdin.isRaw)
+    stdin.setRawMode(true)
+    stdin.resume()
+    stdin.setEncoding('utf8')
+    let value = ''
+    const cleanup = () => {
+      stdin.removeListener('data', onData)
+      try {
+        stdin.setRawMode(wasRaw)
+      } catch {}
+      stdin.pause()
+      stderr.write('\n')
+    }
+    const onData = (chunk) => {
+      for (const ch of chunk) {
+        if (ch === '\r' || ch === '\n' || ch === '\u0004') {
+          cleanup()
+          resolve(value)
+          return
+        }
+        if (ch === '\u0003') {
+          cleanup()
+          reject(new Error('input cancelled'))
+          return
+        }
+        if (ch === '\u007f' || ch === '\b') {
+          value = value.slice(0, -1)
+        } else if (ch >= ' ') {
+          value += ch
+        }
+      }
+    }
+    stdin.on('data', onData)
   })
 }
 
@@ -705,7 +750,11 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
           }),
         }
       }
-      throw new Error('usage: app role <list|set|assign|revoke> --app <app>')
+      if (sub2 === 'delete') {
+        const name = requireVal(positionals[3] || extra.name, '<name>')
+        return { tool: 'delete_app_role', args: merge({ app, name }) }
+      }
+      throw new Error('usage: app role <list|set|assign|revoke|delete> --app <app>')
     }
     throw new Error('usage: app <create|update|ai|access|role>')
   }
@@ -1210,6 +1259,8 @@ function isDevSourceCheckout(dir) {
 }
 
 export function parseZipEntries(buf) {
+  const MAX_ENTRIES = 1000
+  const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
   const minEocd = Math.max(0, buf.length - 65557)
   let eocd = -1
   for (let i = buf.length - 22; i >= minEocd; i--) {
@@ -1220,7 +1271,11 @@ export function parseZipEntries(buf) {
   }
   if (eocd === -1) throw new Error('invalid skill archive: EOCD signature not found')
   const total = buf.readUInt16LE(eocd + 10)
+  if (total > MAX_ENTRIES) {
+    throw new Error(`skill archive has too many entries (${total} > ${MAX_ENTRIES})`)
+  }
   let pos = buf.readUInt32LE(eocd + 16)
+  let totalUncompressed = 0
   const entries = []
   for (let i = 0; i < total; i++) {
     if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
@@ -1228,6 +1283,7 @@ export function parseZipEntries(buf) {
     }
     const method = buf.readUInt16LE(pos + 10)
     const compSize = buf.readUInt32LE(pos + 20)
+    const uncompSize = buf.readUInt32LE(pos + 24)
     const nameLen = buf.readUInt16LE(pos + 28)
     const extraLen = buf.readUInt16LE(pos + 30)
     const commentLen = buf.readUInt16LE(pos + 32)
@@ -1235,7 +1291,7 @@ export function parseZipEntries(buf) {
     const rawName = buf.toString('utf8', pos + 46, pos + 46 + nameLen)
     pos += 46 + nameLen + extraLen + commentLen
     if (rawName.endsWith('/')) continue
-    if (rawName.includes('\\') || rawName.startsWith('/') || rawName.split('/').includes('..')) {
+    if (rawName.includes('\0') || rawName.includes('\\') || rawName.startsWith('/') || rawName.split('/').includes('..')) {
       throw new Error(`unsafe zip entry path: ${rawName}`)
     }
     if (!rawName.startsWith('atomhouse/')) continue
@@ -1247,11 +1303,21 @@ export function parseZipEntries(buf) {
     const lNameLen = buf.readUInt16LE(localOffset + 26)
     const lExtraLen = buf.readUInt16LE(localOffset + 28)
     const dataStart = localOffset + 30 + lNameLen + lExtraLen
+    if (dataStart + compSize > buf.length) {
+      throw new Error(`invalid skill archive: truncated entry ${rawName}`)
+    }
+    if (totalUncompressed + uncompSize > MAX_UNCOMPRESSED_BYTES) {
+      throw new Error('skill archive exceeds maximum uncompressed size (50 MiB)')
+    }
     const comp = buf.subarray(dataStart, dataStart + compSize)
     let data
     if (method === 0) data = Buffer.from(comp)
-    else if (method === 8) data = inflateRawSync(comp)
+    else if (method === 8) data = inflateRawSync(comp, { maxOutputLength: MAX_UNCOMPRESSED_BYTES - totalUncompressed })
     else throw new Error(`unsupported zip compression method ${method} for ${rawName}`)
+    totalUncompressed += data.byteLength
+    if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
+      throw new Error('skill archive exceeds maximum uncompressed size (50 MiB)')
+    }
     entries.push({ relPath, data })
   }
   return entries
@@ -1265,14 +1331,21 @@ async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false 
   const res = await doHttp(fetchImpl, `${baseUrl}/api/v1/skill.zip`, { method: 'GET' }, 60_000)
   if (!res.ok) throw new Error(`failed to download ${baseUrl}/api/v1/skill.zip (HTTP ${res.status})`)
   const zipBuf = res.arrayBuffer ? Buffer.from(await res.arrayBuffer()) : Buffer.from(await res.text(), 'binary')
+  if (zipBuf.byteLength === 0 || zipBuf.byteLength > 20 * 1024 * 1024) {
+    throw new Error('the downloaded skill archive is empty or too large')
+  }
   const entries = parseZipEntries(zipBuf)
   const byPath = new Map(entries.map((e) => [e.relPath, e.data]))
   if (!byPath.has('SKILL.md') || !byPath.has('scripts/atomhouse.mjs')) {
     throw new Error('skill archive is missing SKILL.md or scripts/atomhouse.mjs')
   }
   const to = parseSkillVersion(byPath.get('SKILL.md').toString('utf8'))
+  const resolvedBase = path.resolve(targetDir)
   for (const { relPath, data } of entries) {
-    const dest = path.join(targetDir, relPath)
+    const dest = path.resolve(resolvedBase, relPath)
+    if (!dest.startsWith(resolvedBase + path.sep)) {
+      throw new Error(`unsafe zip entry path: ${relPath}`)
+    }
     await mkdir(path.dirname(dest), { recursive: true })
     const tmp = `${dest}.upgrade-tmp-${process.pid}`
     await writeFile(tmp, data, { mode: relPath.endsWith('.mjs') ? 0o755 : 0o644 })
@@ -1339,7 +1412,7 @@ export async function runCli(
       }
       let token
       if (stdin.isTTY) {
-        token = await promptQuestion(stdin, stderr, `AtomHouse token (${account}): `)
+        token = await promptSecret(stdin, stderr, `AtomHouse token (${account}): `)
       } else {
         const chunks = []
         for await (const c of stdin) chunks.push(c)
@@ -1477,7 +1550,7 @@ export async function runCli(
     const saved = []
     for (const f of files) {
       const rel = String(f?.path || '')
-      if (!rel || rel.startsWith('/') || rel.includes('\\') || rel.split('/').includes('..')) {
+      if (!rel || rel.includes('\0') || rel.startsWith('/') || rel.includes('\\') || rel.split('/').includes('..')) {
         throw new Error(`unsafe site file path: ${rel}`)
       }
       const fileRes = await mcpCall(fetchImpl, baseUrl, token, 'get_site_file', {
@@ -1487,13 +1560,20 @@ export async function runCli(
         ...(opts.release ? { release: opts.release } : {}),
       })
       const buf = decodeStructuredBytes(fileRes)
-      const dest = path.join(outDir, rel)
+      const dest = path.resolve(outDir, rel)
+      if (!dest.startsWith(outDir + path.sep)) {
+        throw new Error(`unsafe site file path: ${rel}`)
+      }
       await mkdir(path.dirname(dest), { recursive: true })
       await writeFile(dest, buf)
       saved.push({ path: rel, bytes: buf.byteLength })
     }
     out(JSON.stringify({ site: targetSite.slug, dir: outDir, files: saved }, null, 2))
     return 0
+  }
+
+  if (cmd === 'site' && positionals[1] === 'connection' && positionals[2] === 'set' && opts.authSecret !== undefined && !opts.authSecretEnv) {
+    err('Warning: --auth-secret exposes secrets in process lists and shell history; prefer --auth-secret-env <VAR>.')
   }
 
   const installedVersion = await readInstalledVersion(targetSkillDir)

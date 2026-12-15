@@ -87,6 +87,7 @@ node scripts/atomhouse.mjs app role set member_own -a feedback --label '{"zh":"æ
 node scripts/atomhouse.mjs app role assign member_own -a feedback --email alice@example.com
 node scripts/atomhouse.mjs app role assign member_own -a feedback --atom-id alice01
 node scripts/atomhouse.mjs app role revoke -a feedback --atom-id alice01
+node scripts/atomhouse.mjs app role delete member -a feedback
 ```
 
 ---

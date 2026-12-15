@@ -5,7 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { resolveTarget, withoutFrontmatter } from '../src/targets.js'
 import { configRoot, credentialPath, readToken, removeToken, saveToken } from '../src/credentials.js'
-import { configRoot as cliConfigRoot } from '../skill/scripts/atomhouse.mjs'
+import { configRoot as cliConfigRoot, credentialPath as cliCredentialPath } from '../skill/scripts/atomhouse.mjs'
 
 test('the default target is Claude and resolves to its skills directory', () => {
   assert.equal(resolveTarget({}).target, 'claude')
@@ -90,5 +90,13 @@ test('configRoot defaults to ~/.atomhouse_cfg when ATOMHOUSE_CONFIG_DIR is unset
   } finally {
     if (old === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
     else process.env.ATOMHOUSE_CONFIG_DIR = old
+  }
+})
+
+test('credentialPath sanitizes leading dots so accounts cannot create hidden dotfiles', () => {
+  for (const fn of [credentialPath, cliCredentialPath]) {
+    assert.equal(path.basename(fn('..')), '__.token')
+    assert.equal(path.basename(fn('.hidden')), '_hidden.token')
+    assert.equal(path.basename(fn('me@example.com')), 'me@example.com.token')
   }
 })

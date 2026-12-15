@@ -1,6 +1,6 @@
 {
   "name": "atomhouse-skill",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "Install the AtomHouse skill, run the AtomHouse CLI, and connect AI agents over CLI or MCP",
   "type": "module",
   "bin": {

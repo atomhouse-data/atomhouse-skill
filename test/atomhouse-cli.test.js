@@ -888,6 +888,10 @@ test('showcase subcommands map to MCP showcase tools', async () => {
       ['app', 'role', 'set', 'viewer', '-a', 'demo', '--label', '只读成员', '--base-url', 'https://atomhouse.cn'],
       { ...makeCapture(), fetch: mockFetch },
     )
+    await runCli(
+      ['app', 'role', 'delete', 'member', '-a', 'demo', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
     assert.deepEqual(calls[0], {
       tool: 'set_app_role',
       args: {
@@ -905,9 +909,69 @@ test('showcase subcommands map to MCP showcase tools', async () => {
         label: '只读成员',
       },
     })
+    assert.deepEqual(calls[2], {
+      tool: 'delete_app_role',
+      args: { app: 'demo', name: 'member' },
+    })
   } finally {
     if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
     else process.env.ATOMHOUSE_TOKEN = prevTok
     await rm(workDir, { recursive: true, force: true })
   }
+})
+
+test('site connection set --auth-secret still works but warns to stderr', async () => {
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'ah_tok'
+  let calledArgs = null
+  const mockFetch = async (_url, init) => {
+    const rpc = JSON.parse(init.body)
+    calledArgs = rpc.params.arguments
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { structuredContent: { ok: true } } }),
+    }
+  }
+  const io = makeCapture()
+  try {
+    const code = await runCli(
+      ['site', 'connection', 'set', 'stripe', '-a', 'demo', '--url', 'https://api.stripe.com', '--auth-secret', 'sk_live_123', '--base-url', 'https://atomhouse.cn'],
+      { ...io, fetch: mockFetch },
+    )
+    assert.equal(code, 0)
+    assert.equal(calledArgs.auth_secret, 'sk_live_123')
+    assert.match(io.err, /--auth-secret.*prefer --auth-secret-env/)
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+  }
+})
+
+test('parseZipEntries rejects NUL bytes and out-of-bounds compressed sizes', () => {
+  const makeZipBuffer = (name, compSizeOverride) => {
+    const nameBuf = Buffer.from(name, 'utf8')
+    const data = Buffer.from('hello')
+    const lfh = Buffer.alloc(30 + nameBuf.length)
+    lfh.writeUInt32LE(0x04034b50, 0)
+    lfh.writeUInt16LE(nameBuf.length, 26)
+    nameBuf.copy(lfh, 30)
+    const cd = Buffer.alloc(46 + nameBuf.length)
+    cd.writeUInt32LE(0x02014b50, 0)
+    cd.writeUInt32LE(compSizeOverride ?? data.length, 20)
+    cd.writeUInt32LE(data.length, 24)
+    cd.writeUInt16LE(nameBuf.length, 28)
+    cd.writeUInt32LE(0, 42)
+    nameBuf.copy(cd, 46)
+    const cdOffset = lfh.length + data.length
+    const eocd = Buffer.alloc(22)
+    eocd.writeUInt32LE(0x06054b50, 0)
+    eocd.writeUInt16LE(1, 10)
+    eocd.writeUInt32LE(cd.length, 12)
+    eocd.writeUInt32LE(cdOffset, 16)
+    return Buffer.concat([lfh, data, cd, eocd])
+  }
+  assert.throws(() => parseZipEntries(makeZipBuffer('atomhouse/SKILL.md\0evil')), /unsafe zip entry/)
+  assert.throws(() => parseZipEntries(makeZipBuffer('atomhouse/SKILL.md', 999999)), /truncated entry/)
 })
