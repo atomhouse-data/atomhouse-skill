@@ -106,6 +106,28 @@ ws.onopen = () => ws.send(JSON.stringify({ op: 'subscribe', app: APP, table: 'me
 // Deduplicate by event_id; re-fetch snapshot on reconnect. Tables with row/column policies cannot subscribe.
 ```
 
+### High-Frequency Realtime Rooms (Games / Collaboration)
+
+For 10-60Hz multiplayer state (player positions, inputs, cursors, live reactions) **do not write every frame to DuckDB**. Use in-memory rooms on the same WebSocket connection and only persist match results / leaderboards via REST or `fn`:
+
+```js
+// 1. Join an ephemeral room (room name: 1-64 chars [A-Za-z0-9_:-])
+ws.send(JSON.stringify({ op: 'room_join', app: APP, room: 'match-42', meta: { name: 'Alice' } }))
+// -> { op: 'room_joined', room, self, host_id, members, state, version }
+// Other members receive: { op: 'room_presence', room, action: 'join'|'leave', member, host_id, count }
+
+// 2. Broadcast high-frequency frames (no DB write; payload <= 4 KB, 60 msg/s sustained, 120 burst)
+ws.send(JSON.stringify({ op: 'room_broadcast', room: 'match-42', event: 'pos', payload: { x: 120, y: 80 } }))
+// Other members receive (pass include_self: true to echo): { op: 'room_message', room, event, from, user_id, payload, ts }
+
+// 3. Patch shared ephemeral room state (<= 32 KB; null deletes key; pass replace: true to overwrite)
+ws.send(JSON.stringify({ op: 'room_state', room: 'match-42', patch: { phase: 'playing', countdown: 30 } }))
+// All members receive: { op: 'room_state', room, from, patch, replace, state, version }
+
+// 4. Leave explicitly (also auto-cleaned on socket disconnect with automatic host failover)
+ws.send(JSON.stringify({ op: 'room_leave', room: 'match-42' }))
+```
+
 ### Browser CSP & Asset Bundling Rules
 
 - **No external CDNs**: CSP blocks `unpkg.com`, `cdn.jsdelivr.net`, `fonts.googleapis.com`, and external `<img>` URLs. Bundle scripts/styles/fonts locally and upload via `site upload` (use inline SVG or `data:` for icons).
