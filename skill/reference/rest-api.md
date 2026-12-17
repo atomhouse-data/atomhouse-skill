@@ -141,3 +141,28 @@ When an external backend or cron script outside the browser calls your app at ru
 - Mint an **app-scoped runtime credential** (`atomhouse_app_...`) bound to a specific app role (`POST /api/v1/workspaces/{ws}/apps/{app}/credentials`, or pass `machine_credential` in `app create --json`).
 - Send `Authorization: Bearer atomhouse_app_...` to `/api/v1/workspaces/{ws}/apps/{app}/...` (no cookie or CSRF header needed).
 - Runtime credentials are strictly scoped to that single app and its role policies.
+
+### WeChat Mini Program (`wx.login()` -> App-Scoped Bearer Token)
+
+When building a native WeChat Mini Program (after configuring AppID + AppSecret in App Settings):
+
+```js
+// 1. Exchange wx.login() code for an app-scoped Bearer token (no cookie or CSRF needed)
+const { code } = await wx.login()
+const loginRes = await new Promise((resolve, reject) => {
+  wx.request({
+    url: `${BASE}/api/v1/workspaces/${WS}/apps/${APP}/auth/wechat-mini`,
+    method: 'POST',
+    data: { code },
+    success: (r) => resolve(r.data),
+    fail: reject,
+  })
+})
+const token = loginRes.token // store in wx.setStorageSync('ah_token', token)
+
+// 2. Call REST / uploadFile / connectSocket with Authorization: Bearer <token>
+wx.request({
+  url: `${BASE}/api/v1/workspaces/${WS}/apps/${APP}/tables/items/rows`,
+  header: { Authorization: `Bearer ${token}` },
+})
+```
