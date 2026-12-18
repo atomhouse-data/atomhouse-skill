@@ -1,6 +1,6 @@
 ---
 name: atomhouse
-version: 0.7.5
+version: 0.7.6
 description: "Build a working web app on atomhouse, a self-hosted data platform: create an app, design tables, query them with DuckDB SQL, add JS functions and scheduled or row-change triggers, store objects, publish a static site, and scope rows and columns per user. Configure the built-in AI agent with a workspace model, built-in tools, AI-trigger functions, external MCP servers (static token or OAuth), and per-app tool allowlists. Use when the user mentions atomhouse, or asks for a website, backend, form app or admin panel *with accounts and a database*, an AI agent or MCP-backed app, or wants to create tables, query data, configure an agent or publish a page on this platform. Not for a static page with no data behind it."
 triggers: ["atomhouse", "build a web app with accounts and a database", "create tables and query data", "build a form app or admin panel", "configure a built-in AI agent or MCP tools", "publish a static site"]
 ---
@@ -123,6 +123,7 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
    - **Built-in AI agent & AI tools**: select workspace provider/model, built-in tools & external MCP (`app ai get|set`), and expose app functions as AI tools (`fn ai-tool`) — details in [reference/ai.md](reference/ai.md).
    - **External HTTP, custom domains & release versioning**: allowlist browser `fetch` origins (`site origins set|clear`), seal server-side API secrets (`site connection set`), bind custom domains (`site domain add|verify`), and manage draft/live releases (`release create|promote|discard`) — details in [reference/hosting-advanced.md](reference/hosting-advanced.md).
    - **Public Showcases ("分享作品")**: share a published site to `/showcases` (`showcase share|media|list|get|delete`) — details in [reference/showcases.md](reference/showcases.md).
+   - **WeChat Mini Program (微信小程序)**: use AtomHouse as a native Mini Program backend (`wx.login()` → Bearer token, DevTools CLI, domain whitelist, no Site required) — details in [reference/wechat-miniprogram.md](reference/wechat-miniprogram.md).
 
 ## 6. Generated App REST API (Quick Rules)
 
@@ -155,4 +156,5 @@ Resolve links against this `SKILL.md` directory (not your project cwd):
 | [reference/access.md](reference/access.md) | designing multi-user app roles, row/column policies, invitations, or debugging 403s |
 | [reference/hosting-advanced.md](reference/hosting-advanced.md) | using draft/live releases, external API connections, or custom domains |
 | [reference/showcases.md](reference/showcases.md) | sharing a published site to `/showcases` or browsing the public showcase gallery |
+| [reference/wechat-miniprogram.md](reference/wechat-miniprogram.md) | building a native WeChat Mini Program (`wx.login()`, DevTools CLI, domain whitelist, `wx.request` helper) |
 | [reference/mcp-fallback.md](reference/mcp-fallback.md) | Node 14+ is unavailable and you must fall back to `curl` + `/api/v1/mcp` |

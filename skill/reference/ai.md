@@ -16,6 +16,8 @@ Read this only when building an AI-powered feature or configuring the app's AI a
     --builtin-tools data_query,data_schema,file_read --max-steps 8
   ```
   Omitted fields preserve existing values; `provider: ""` or `model: ""` falls back to workspace default; `builtin_tools: []` disables all built-in tools.
+- **Built-in tools**: `data_query`, `data_schema`, `data_insert`, `data_update`, `data_delete`, `file_list`, `file_read`, `file_write` and the local `time_now` (date/time, optional IANA timezone).
+- **DeepSeek tool pack (opt-in)**: a workspace owner/admin can add a separate DeepSeek API key under **Workspace → Models**; once configured, apps can enable `web_search`, `fetch_url`, `speech_to_text` and `text_to_speech` by listing them in `builtin_tools`. Omitted `builtin_tools` (null) means all host tools and does **not** include the paid pack tools — list them explicitly to load them. `speech_to_text` reads a WAV/Ogg Opus file already in the app's files; `text_to_speech` saves a WAV into the app's files. They are also available over MCP.
 
 ## 2. External MCP Servers (Up to 3 per App)
 

@@ -15,6 +15,7 @@ Resolve every link against the directory containing `SKILL.md` (not your project
 | [access.md](access.md) | designing multi-user app roles, row/column policies, invitations, or debugging 403s |
 | [hosting-advanced.md](hosting-advanced.md) | using draft/live releases, external API connections, or custom domains |
 | [showcases.md](showcases.md) | sharing a published site to `/showcases` or browsing the public showcase gallery |
+| [wechat-miniprogram.md](wechat-miniprogram.md) | building a native WeChat Mini Program (`wx.login()`, DevTools CLI, domain whitelist, `wx.request` helper) |
 | [mcp-fallback.md](mcp-fallback.md) | Node 14+ is unavailable and you must fall back to `curl` + `/api/v1/mcp` |
 
 The main document is [SKILL.md](../SKILL.md).
