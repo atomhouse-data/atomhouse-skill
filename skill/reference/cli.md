@@ -84,6 +84,9 @@ node scripts/atomhouse.mjs app access review req_123 -a feedback --approve --not
 node scripts/atomhouse.mjs app role list -a feedback
 node scripts/atomhouse.mjs app role set member_own -a feedback --label '{"zh":"普通成员","en":"Member"}' --description "Read/write own rows" \
   --json '{"tables":[{"table":"items","can_read":true,"can_write":true,"read_filter":"owner_id = {user_id}","write_filter":"owner_id = {user_id}"}]}'
+# Anonymous visitors: the `guest` role only; /ai and /fn need explicit switches
+node scripts/atomhouse.mjs app role set guest -a feedback --guest-ai true --guest-functions true \
+  --json '{"tables":[{"table":"items","can_read":true,"can_write":false,"read_filter":"published = true"}]}'
 node scripts/atomhouse.mjs app role assign member_own -a feedback --email alice@example.com
 node scripts/atomhouse.mjs app role assign member_own -a feedback --atom-id alice01
 node scripts/atomhouse.mjs app role revoke -a feedback --atom-id alice01

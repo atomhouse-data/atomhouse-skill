@@ -30,6 +30,27 @@ node "$CLI" app role delete member -a my-app
 > - `app role assign` **only grants or replaces** a role — it **never revokes** access. Never run `assign admin` to clean up; use `app role revoke` (and `workspace member remove` to remove workspace membership).
 > - If a column referenced by `read_filter` (`owner_id = {user_id}`) is `NULL`, the row matches nobody. Ensure inserts/triggers populate `owner_id` (`NOT NULL`).
 
+### Guest role (anonymous visitors)
+
+A role named **`guest`** is the only role for unauthenticated visitors. Create it to let a public site use the API without signing in. Only the tables you grant are reachable, under the same row filters and column lists; `can_write: true` with `can_read: false` is allowed for public submission forms (insert only, never update or delete). The guest role cannot be assigned to a member.
+
+`guest_ai` and `guest_functions` are separate, opt-in switches — a guest role alone does **not** open `/ai` or `/fn`:
+
+```bash
+node "$CLI" app role set guest -a my-app \
+  --guest-ai true --guest-functions true \
+  --json '{"tables":[
+    {"table":"posts","can_read":true,"can_write":false,"read_filter":"published = true"},
+    {"table":"leads","can_read":false,"can_write":true}
+  ]}'
+```
+
+- `guest_ai: true` → anonymous `POST .../ai` is accepted, using the workspace-configured model (visitors cannot choose a model).
+- `guest_functions: true` → anonymous `POST .../fn/{name}` is accepted.
+- Both default to `false`; omit a flag when updating the role to leave it unchanged. They apply only to the role named `guest`.
+- The guest's table permissions still apply inside AI tools and functions: row filters and readable columns hold, inserts are allowed where `can_write`, but updates and deletes are refused.
+- Anonymous API calls need **no** `Authorization` header or cookie. They are rate-limited per visitor IP. Without the guest role (or the relevant switch) the endpoint answers `401 authentication required`.
+
 ### Object Storage ACL (`owner_id` + `visibility`)
 
 Every stored object carries `owner_id`, `visibility` (`app` | `private` | `users` | `roles`), `allowed_users`, and `allowed_roles`:

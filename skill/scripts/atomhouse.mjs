@@ -57,7 +57,7 @@ const RESOURCE_HELP = {
   app access list -a <app> [--status S]
   app access review <request-id> -a <app> <--approve|--reject> [--note N]
   app role list -a <app>
-  app role set <name> -a <app> [--label TEXT|JSON] [--description D] [--json/--data-file]
+  app role set <name> -a <app> [--label TEXT|JSON] [--description D] [--guest-ai true|false] [--guest-functions true|false] [--json/--data-file]
   app role assign <role> -a <app> <--user-id ID | --atom-id ID | --email EMAIL>
   app role revoke        -a <app> <--user-id ID | --atom-id ID | --email EMAIL>
   app role delete <name> -a <app>`,
@@ -357,6 +357,8 @@ function parseFlags(argv) {
     else if (a === '--no-ai-tool') opts.aiToolFlag = false
     else if (key === '--external-mcp') opts.externalMcp = parseBool(take())
     else if (key === '--requests-open') opts.requestsOpen = parseBool(take())
+    else if (key === '--guest-ai') opts.guestAi = parseBool(take())
+    else if (key === '--guest-functions') opts.guestFunctions = parseBool(take())
     else if (valFlags[key]) opts[valFlags[key]] = take()
     else if (numFlags[key]) opts[numFlags[key]] = parseNumFlag(take(), key)
     else if (jsonFlags[key]) opts[jsonFlags[key]] = parseJsonArg(take(), key)
@@ -727,6 +729,8 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
             name,
             ...(labelVal !== undefined ? { label: labelVal } : {}),
             ...(opts.description !== undefined ? { description: opts.description } : {}),
+            ...(opts.guestAi !== undefined ? { guest_ai: opts.guestAi } : {}),
+            ...(opts.guestFunctions !== undefined ? { guest_functions: opts.guestFunctions } : {}),
           }),
         }
       }

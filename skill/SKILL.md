@@ -1,6 +1,6 @@
 ---
 name: atomhouse
-version: 0.7.8
+version: 0.7.9
 description: "Build a working web app on atomhouse, a self-hosted data platform: create an app, design tables, query them with DuckDB SQL, add JS functions and scheduled or row-change triggers, store objects, publish a static site, and scope rows and columns per user. Configure the built-in AI agent with a workspace model, built-in tools, AI-trigger functions, external MCP servers (static token or OAuth), and per-app tool allowlists. Use when the user mentions atomhouse, or asks for a website, backend, form app or admin panel *with accounts and a database*, an AI agent or MCP-backed app, or wants to create tables, query data, configure an agent or publish a page on this platform. Not for a static page with no data behind it."
 triggers: ["atomhouse", "build a web app with accounts and a database", "create tables and query data", "build a form app or admin panel", "configure a built-in AI agent or MCP tools", "publish a static site"]
 ---
@@ -109,6 +109,10 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
      --json '{"tables":[{"table":"notes","can_read":true,"can_write":false,"read_filter":"owner_id = {user_id}"}]}'
    node "$CLI" app access list -a myapp --status pending
    node "$CLI" app access review <request-id> -a myapp --approve
+   # Anonymous visitors need an app role named `guest` (unauthenticated visitors only).
+   # Tables: read/insert by that role; /ai and /fn also need their own switches.
+   node "$CLI" app role set guest -a myapp --guest-ai true --guest-functions true \
+     --json '{"tables":[{"table":"notes","can_read":true,"can_write":false,"read_filter":"published = true"}]}'
    # Optional: borrow a throwaway workspace account to test sign-in & permissions.
    # IMPORTANT: after testing, you MUST revoke app roles, remove workspace membership, and return it:
    node "$CLI" workspace test-account borrow [-w <ws>]

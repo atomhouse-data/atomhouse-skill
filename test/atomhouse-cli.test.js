@@ -151,6 +151,11 @@ test('resource commands (workspace, app, table, sql, object, site, fn, release) 
     assert.equal(roleSet.args.name, 'viewer')
     assert.equal(roleSet.args.description, 'read only')
 
+    const guestRoleSet = await runOk(['app', 'role', 'set', 'guest', '-a', 'demo', '--guest-ai', 'true', '--guest-functions', 'false'])
+    assert.equal(guestRoleSet.tool, 'set_app_role')
+    assert.equal(guestRoleSet.args.guest_ai, true)
+    assert.equal(guestRoleSet.args.guest_functions, false)
+
     const roleAssign = await runOk(['app', 'role', 'assign', 'viewer', '-a', 'demo', '--email', 'u@example.com'])
     assert.equal(roleAssign.tool, 'assign_app_role')
     assert.equal(roleAssign.args.email, 'u@example.com')
