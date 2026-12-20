@@ -63,3 +63,5 @@ Run a function automatically without an external scheduler:
 | Use for | User uploads, receipts, avatars, private reports | HTML, JS, CSS, public assets |
 
 Text uses UTF-8; binary uses base64 (`atomhouse.mjs object put` detects automatically, `--out` decodes on download).
+
+Put user files in objects, not as base64/BLOB columns in the table: keep the object key and its metadata in the row. See [data.md](data.md) → "Binary files".

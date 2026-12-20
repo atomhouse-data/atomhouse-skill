@@ -50,7 +50,30 @@ Use `table insert` for small batches; use REST multipart (`field: file`) for CSV
 - Create table from CSV header: `POST /api/v1/workspaces/{ws}/apps/{app}/import?table=entries&create=true`
 - Export CSV (row-policy scoped): `GET /api/v1/workspaces/{ws}/apps/{app}/tables/{table}/export?format=csv`
 
-## 6. Limits
+## 6. Binary files: object storage, not table columns
+
+Store images, audio, video, PDFs and other binary attachments with `object put ... --file` and
+keep a reference in the row: an object `key` plus the metadata you need to query (content
+type, size, sha256, owner, created_at). Do **not** put the bytes in DuckDB as a base64
+`VARCHAR`, a `BLOB`, or a table of `data_b64` chunks.
+
+- Base64 costs ~33% extra and must be decoded on every read. A large value is copied into
+  memory for scans, counts, sorts and checksums — a plain `COUNT(*)` over one attachment
+  table can take ten seconds and push the workspace into its memory limit.
+- The object store is built for files and keeps their per-object ACL (`app`, `private`,
+  `users`, `roles` — see [access.md](access.md)); the row only needs to say which key.
+- A browser upload uses multipart `POST /objects?key=...`; save the returned key in the row.
+  If you need to process the bytes, read the object (CLI `object get --out`, or the app API)
+  and stream/parse it outside the query.
+
+```bash
+node scripts/atomhouse.mjs object put photos/photo-123.jpg --file ./photo.jpg \
+  -a myapp --content-type image/jpeg
+# INSERT INTO photos (owner_id, key, content_type, size) VALUES (...)
+node scripts/atomhouse.mjs object get photos/photo-123.jpg -a myapp --out ./photo.jpg
+```
+
+## 7. Limits
 
 - `read_rows` max page: `500` (use `offset`).
 - `query` / export: no row cap, capped by `ATOMHOUSE_MAX_RESPONSE_BYTES` (check `truncated` flag).

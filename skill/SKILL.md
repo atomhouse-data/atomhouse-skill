@@ -1,6 +1,6 @@
 ---
 name: atomhouse
-version: 0.7.6
+version: 0.7.7
 description: "Build a working web app on atomhouse, a self-hosted data platform: create an app, design tables, query them with DuckDB SQL, add JS functions and scheduled or row-change triggers, store objects, publish a static site, and scope rows and columns per user. Configure the built-in AI agent with a workspace model, built-in tools, AI-trigger functions, external MCP servers (static token or OAuth), and per-app tool allowlists. Use when the user mentions atomhouse, or asks for a website, backend, form app or admin panel *with accounts and a database*, an AI agent or MCP-backed app, or wants to create tables, query data, configure an agent or publish a page on this platform. Not for a static page with no data behind it."
 triggers: ["atomhouse", "build a web app with accounts and a database", "create tables and query data", "build a form app or admin panel", "configure a built-in AI agent or MCP tools", "publish a static site"]
 ---
@@ -94,6 +94,13 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
    node "$CLI" object put exports/report.txt --file ./report.txt -a myapp
    node "$CLI" object get exports/report.txt -a myapp --out ./downloaded.txt
    ```
+
+   > **Binary files belong in object storage, not in table columns.** Upload images, audio,
+   > video, PDFs and other attachments with `object put ... --file` and keep only the key plus
+   > queryable metadata (content type, size, hash, …) in the row. Do not store base64 `VARCHAR`
+   > or `BLOB` values (or a table of `data_b64` chunks) in DuckDB: they bloat the workspace and
+   > make otherwise simple scans, counts and checksums slow and memory-hungry. See
+   > [reference/data.md](reference/data.md) → "Binary files".
 
 3. **Configure roles & verify access** (before approving members — see [reference/access.md](reference/access.md)):
    ```bash
