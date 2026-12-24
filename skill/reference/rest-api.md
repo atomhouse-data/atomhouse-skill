@@ -69,6 +69,20 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
     - On self-hosted path-based sites (`/s/{ws}/{site}/` sharing the console origin): `/api/v1/site-auth` looks up sites by host and will return "site not found"; redirect unauthenticated users to `/app/#/login` (or `${location.origin}/app/#/login`) instead. Note: sharing the console origin can cause multi-instance cookie collisions; configure `site_origin` on self-hosted deployments for isolated site domains and `/api/v1/site-auth` support.
 - **Logout**: `fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': csrfToken() } })`, then `location.reload()` (never leave app UI on screen after logout).
 
+### Anonymous Guest Access (Public Sites Without Login)
+
+When an app defines a role named `guest` (`node "$CLI" app role set guest -a <app> ...`), unauthenticated visitors on public sites can call `GET /tables/{table}/rows` and `POST /tables/{table}/rows` (insert-only, enforced by table permissions, `read_filter`, and `read_columns`), plus `POST /fn/{name}` (if `guest_functions: true`) and `POST /ai` (if `guest_ai: true`), **without** signing in, sending session cookies, or passing `x-csrf-token`. `PATCH` and `DELETE` are always refused for anonymous visitors, and anonymous calls are rate-limited per IP:
+
+```js
+// Public read & write-only form submission (no cookie or x-csrf-token required when `guest` role exists)
+const posts = rowsToObjects(await fetch(`${BASE}/tables/posts/rows?limit=20`).then((r) => r.json()))
+await fetch(`${BASE}/tables/leads/rows`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ values: { name: 'Ada', message: 'Hello' } }),
+})
+```
+
 ### App Endpoints (Relative to `BASE`)
 
 | Method | Path | Body / Query | Returns |

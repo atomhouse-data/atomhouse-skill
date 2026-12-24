@@ -980,3 +980,67 @@ test('parseZipEntries rejects NUL bytes and out-of-bounds compressed sizes', () 
   assert.throws(() => parseZipEntries(makeZipBuffer('atomhouse/SKILL.md\0evil')), /unsafe zip entry/)
   assert.throws(() => parseZipEntries(makeZipBuffer('atomhouse/SKILL.md', 999999)), /truncated entry/)
 })
+
+test('blog subcommands map to MCP blog tools', async () => {
+  const workDir = await mkdtemp(path.join(tmpdir(), 'ah-blog-cli-'))
+  const mdFile = path.join(workDir, 'post.md')
+  const imgFile = path.join(workDir, 'diagram.png')
+  await writeFile(mdFile, '## Hello Blog\n\nBody text.')
+  await writeFile(imgFile, Buffer.from([137, 80, 78, 71]))
+
+  const calls = []
+  const mockFetch = async (_url, init) => {
+    const req = JSON.parse(init.body)
+    if (req.method === 'tools/call') {
+      calls.push({ tool: req.params.name, args: req.params.arguments })
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      text: async () =>
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: { content: [{ type: 'text', text: 'ok' }], structuredContent: { ok: true } },
+        }),
+    }
+  }
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'tok_test'
+  const run = async (argv) => {
+    const io = makeCapture()
+    const code = await runCli(argv, { ...io, fetch: mockFetch })
+    assert.equal(code, 0, io.err)
+  }
+  try {
+    await run(['blog', 'list', '--mine', '--category', 'tech', '--order', 'hot', '--q', 'duckdb', '--limit', '5', '--base-url', 'https://atomhouse.cn'])
+    await run(['blog', 'get', '--slug', 'hello-blog', '--base-url', 'https://atomhouse.cn'])
+    await run(['blog', 'create', '--title', 'Hello Blog', '--summary', 'Intro', '--content-file', mdFile, '--category', 'tech', '--tags', 'rust,duckdb', '--cover', '/api/v1/blog/media/u/a.png', '--status', 'draft', '--base-url', 'https://atomhouse.cn'])
+    await run(['blog', 'update', '--slug', 'hello-blog', '--status', 'published', '--base-url', 'https://atomhouse.cn'])
+    await run(['blog', 'media', 'add', '--file', imgFile, '--base-url', 'https://atomhouse.cn'])
+    await run(['blog', 'delete', '--slug', 'hello-blog', '--base-url', 'https://atomhouse.cn'])
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(workDir, { recursive: true, force: true })
+  }
+
+  assert.deepEqual(calls.map((c) => c.tool), [
+    'list_blog_posts',
+    'get_blog_post',
+    'create_blog_post',
+    'update_blog_post',
+    'upload_blog_media',
+    'delete_blog_post',
+  ])
+  assert.equal(calls[2].args.title, 'Hello Blog')
+  assert.equal(calls[2].args.content_md, '## Hello Blog\n\nBody text.')
+  assert.equal(calls[2].args.cover_url, '/api/v1/blog/media/u/a.png')
+  assert.equal(calls[2].args.status, 'draft')
+  assert.equal(calls[3].args.slug, 'hello-blog')
+  assert.equal(calls[3].args.status, 'published')
+  assert.equal(calls[4].args.content_type, 'image/png')
+  assert.equal(calls[4].args.filename, 'diagram.png')
+  assert.equal(calls[4].args.content_base64, Buffer.from([137, 80, 78, 71]).toString('base64'))
+})

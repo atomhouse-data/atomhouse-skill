@@ -40,7 +40,7 @@ node "$CLI" claim <USER-CODE> --wait               # same-IP claim (polls 6s up 
 ```
 
 - **`-w / --workspace <slug>`**: **Optional everywhere** — defaults to your default workspace; pass `-w` to target another workspace.
-- **`-a / --app <slug>`**: **Required for all in-app resources** (`app update/ai/access/role`, `table`, `sql`, `object`, `site`, `fn`, `release`, `showcase share/delete/media`). Omitted for `login`, `claim`, `whoami`, `token`, `workspace *`, `app create`, `showcase list`, and `showcase get --slug`.
+- **`-a / --app <slug>`**: **Required for all in-app resources** (`app update/ai/access/role`, `table`, `sql`, `object`, `site`, `fn`, `release`, `showcase share/delete/media`). Omitted for `login`, `claim`, `whoami`, `token`, `workspace *`, `app create`, `showcase list`, `showcase get --slug`, and `blog *`.
 - Run `node "$CLI" capabilities` before relying on newer/optional tools (older self-hosted servers may not support every command; e.g. `app update` returns `unknown tool "update_app"` if unsupported).
 - `whoami` and `workspace info` automatically check `skill_version` and upgrade the skill from the server if a newer version is available (disable via `ATOMHOUSE_NO_AUTO_UPGRADE=1` or `--no-upgrade`; or run `node "$CLI" upgrade [--check]` manually).
 - Run `node "$CLI" <resource> --help` anytime to see `<required>` vs `[optional]` flags.
@@ -57,6 +57,7 @@ node "$CLI" claim <USER-CODE> --wait               # same-IP claim (polls 6s up 
 | **Built-in AI** | `app ai`, `fn ai-tool` | Read/update app AI provider/model, built-in tool allowlist, external MCP servers, step limit, and custom function AI tools |
 | **Sites, Domains & HTTP** | `site`, `release` | Publish static sites, upload files, manage preview/live releases, bind custom domains (`domain`), allowlist browser `fetch` (`origins`), seal server-side API secrets (`connection`) |
 | **Showcases** | `showcase` | Share published sites to the public `/showcases` gallery, upload screenshots/videos, browse or inspect showcases |
+| **Blog** | `blog` | Publish technical articles (Markdown + images/videos) to `/blog`, upload media, browse or edit posts |
 
 ## 5. Core CLI Workflows
 
@@ -134,6 +135,7 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
    - **Built-in AI agent & AI tools**: select workspace provider/model, built-in tools & external MCP (`app ai get|set`), and expose app functions as AI tools (`fn ai-tool`) — details in [reference/ai.md](reference/ai.md).
    - **External HTTP, custom domains & release versioning**: allowlist browser `fetch` origins (`site origins set|clear`), seal server-side API secrets (`site connection set`), bind custom domains (`site domain add|verify`), and manage draft/live releases (`release create|promote|discard`) — details in [reference/hosting-advanced.md](reference/hosting-advanced.md).
    - **Public Showcases ("分享作品")**: share a published site to `/showcases` (`showcase share|media|list|get|delete`) — details in [reference/showcases.md](reference/showcases.md).
+   - **Creator Blog ("创作博客")**: publish Markdown technical articles with images/videos to `/blog` (`blog create|update|delete|list|get|media add`) — details in [reference/blog.md](reference/blog.md).
    - **WeChat Mini Program (微信小程序)**: use AtomHouse as a native Mini Program backend (`wx.login()` → Bearer token, DevTools CLI, domain whitelist, no Site required) — details in [reference/wechat-miniprogram.md](reference/wechat-miniprogram.md).
 
 ## 6. Generated App REST API (Quick Rules)
@@ -167,5 +169,6 @@ Resolve links against this `SKILL.md` directory (not your project cwd):
 | [reference/access.md](reference/access.md) | designing multi-user app roles, row/column policies, invitations, or debugging 403s |
 | [reference/hosting-advanced.md](reference/hosting-advanced.md) | using draft/live releases, external API connections, or custom domains |
 | [reference/showcases.md](reference/showcases.md) | sharing a published site to `/showcases` or browsing the public showcase gallery |
+| [reference/blog.md](reference/blog.md) | publishing, editing, or browsing technical articles in `/blog` |
 | [reference/wechat-miniprogram.md](reference/wechat-miniprogram.md) | building a native WeChat Mini Program (`wx.login()`, DevTools CLI, domain whitelist, `wx.request` helper) |
 | [reference/mcp-fallback.md](reference/mcp-fallback.md) | Node 14+ is unavailable and you must fall back to `curl` + `/api/v1/mcp` |

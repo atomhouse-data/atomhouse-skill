@@ -31,12 +31,13 @@ Resources:
   fn         list | deploy <name> | test <name> | call <name> | task <start|status> | ai-tool <name> | trigger <list|create|delete>
   release    list | create | promote <release> | discard <release>
   showcase   list | get | share | delete | media <add|delete>
+  blog       list | get | create | update | delete | media add
 
 Run \`node scripts/atomhouse.mjs <resource> --help\` for resource-specific flags.
 Scope rules:
   -w / --workspace  Optional everywhere (defaults to your default workspace; pass -w to switch)
   -a / --app        Required for all in-app resources (app update/ai/access/role, table, sql, object, site, fn, release, showcase share/delete/media)
-                    Omitted for auth commands, workspace *, app create, showcase list, and showcase get --slug
+                    Omitted for auth commands, workspace *, app create, showcase list, showcase get --slug, and blog *
 Required args use <...>; optional args use [...].
 Common flags: -w/--workspace SLUG, -a/--app SLUG, -s/--site SLUG, --json JSON, --data-file PATH, --base-url URL, --account NAME
 `
@@ -119,6 +120,13 @@ const RESOURCE_HELP = {
   showcase delete -a <app> [-s SITE]
   showcase media add -a <app> [-s SITE] --file PATH [--content-type MIME] [--caption TEXT]
   showcase media delete <key> -a <app> [-s SITE]`,
+  blog: `blog — Creator Blog ("创作博客")
+  blog list [--mine] [--category tech|tutorial|case|ai|release] [--q QUERY] [--order latest|hot|likes] [--limit N] [--offset N]
+  blog get <--slug SLUG | --id ID>
+  blog create --title TITLE [--summary TEXT] [--content MD | --content-file PATH] [--cover URL] [--category C] [--tags t1,t2] [--status published|draft]
+  blog update <--id ID | --slug SLUG> [--title TITLE] [--summary TEXT] [--content MD | --content-file PATH] [--cover URL] [--category C] [--tags t1,t2] [--status published|draft]
+  blog delete <--id ID | --slug SLUG>
+  blog media add --file PATH [--content-type MIME] [--name FILENAME]`,
 }
 
 export function configRoot() {
@@ -319,6 +327,7 @@ function parseFlags(argv) {
     '--base-url': 'baseUrl', '--account': 'account', '--visibility': 'visibility',
     '--tagline': 'tagline', '--description-file': 'descriptionFile', '--category': 'category',
     '--access-mode': 'accessMode', '--q': 'q', '--order': 'order', '--caption': 'caption',
+    '--summary': 'summary', '--content-file': 'contentFile', '--cover': 'cover', '--id': 'id',
   }
   const numFlags = {
     '--limit': 'limit', '--offset': 'offset', '--timeout-ms': 'timeoutMs',
@@ -1204,6 +1213,101 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
       throw new Error('usage: showcase media <add|delete> --app <app>')
     }
     throw new Error('usage: showcase <list|get|share|delete|media> ...')
+  }
+
+  if (cmd === 'blog') {
+    if (sub === 'list') {
+      return {
+        tool: 'list_blog_posts',
+        args: merge({
+          ...(opts.mine ? { mine: true } : {}),
+          ...(opts.category !== undefined ? { category: opts.category } : {}),
+          ...(opts.q !== undefined ? { q: opts.q } : {}),
+          ...(opts.order !== undefined ? { sort: opts.order } : {}),
+          ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+          ...(opts.offset !== undefined ? { offset: opts.offset } : {}),
+        }),
+      }
+    }
+    if (sub === 'get') {
+      const id = opts.id || extra.id
+      const slug = opts.slug || extra.slug
+      if (id) return { tool: 'get_blog_post', args: merge({ id }) }
+      if (slug) return { tool: 'get_blog_post', args: merge({ slug }) }
+      throw new Error('usage: blog get <--slug SLUG | --id ID>')
+    }
+    if (sub === 'create') {
+      const title = requireVal(opts.title || extra.title, '--title')
+      let contentMd = opts.content !== undefined ? opts.content : extra.content_md
+      if (opts.contentFile) {
+        contentMd = await readFile(path.resolve(opts.contentFile), 'utf8')
+      }
+      return {
+        tool: 'create_blog_post',
+        args: merge({
+          title,
+          ...(opts.summary !== undefined ? { summary: opts.summary } : {}),
+          ...(contentMd !== undefined ? { content_md: contentMd } : {}),
+          ...(opts.cover !== undefined ? { cover_url: opts.cover } : {}),
+          ...(opts.category !== undefined ? { category: opts.category } : {}),
+          ...(opts.tags !== undefined ? { tags: opts.tags } : {}),
+          ...(opts.status !== undefined ? { status: opts.status } : {}),
+        }),
+      }
+    }
+    if (sub === 'update') {
+      const id = opts.id || extra.id
+      const slug = opts.slug || extra.slug
+      if (!id && !slug) {
+        throw new Error('usage: blog update <--id ID | --slug SLUG> [fields...]')
+      }
+      let contentMd = opts.content !== undefined ? opts.content : extra.content_md
+      if (opts.contentFile) {
+        contentMd = await readFile(path.resolve(opts.contentFile), 'utf8')
+      }
+      return {
+        tool: 'update_blog_post',
+        args: merge({
+          ...(id ? { id } : { slug }),
+          ...(opts.title !== undefined ? { title: opts.title } : {}),
+          ...(opts.summary !== undefined ? { summary: opts.summary } : {}),
+          ...(contentMd !== undefined ? { content_md: contentMd } : {}),
+          ...(opts.cover !== undefined ? { cover_url: opts.cover } : {}),
+          ...(opts.category !== undefined ? { category: opts.category } : {}),
+          ...(opts.tags !== undefined ? { tags: opts.tags } : {}),
+          ...(opts.status !== undefined ? { status: opts.status } : {}),
+        }),
+      }
+    }
+    if (sub === 'delete') {
+      const id = opts.id || extra.id
+      const slug = opts.slug || extra.slug
+      if (id) return { tool: 'delete_blog_post', args: merge({ id }) }
+      if (slug) return { tool: 'delete_blog_post', args: merge({ slug }) }
+      throw new Error('usage: blog delete <--id ID | --slug SLUG>')
+    }
+    if (sub === 'media' && sub2 === 'add') {
+      const filePath = requireVal(opts.file, '--file')
+      const buf = await readFile(path.resolve(filePath))
+      const maxMediaBytes = 50 * 1024 * 1024
+      if (buf.byteLength > maxMediaBytes) {
+        throw new Error(`media file exceeds 50 MiB limit (${buf.byteLength} bytes)`)
+      }
+      const contentType = opts.contentType || inferMediaContentType(filePath)
+      if (!contentType) {
+        throw new Error(`cannot infer media content-type for "${filePath}"; pass --content-type (image/png|image/jpeg|image/webp|image/gif|video/mp4|video/webm)`)
+      }
+      const filename = opts.name || path.basename(filePath)
+      return {
+        tool: 'upload_blog_media',
+        args: merge({
+          content_base64: buf.toString('base64'),
+          content_type: contentType,
+          filename,
+        }),
+      }
+    }
+    throw new Error('usage: blog <list|get|create|update|delete|media add> ...')
   }
 
   throw new Error(`unknown command "${cmd}". Run with --help for usage.`)

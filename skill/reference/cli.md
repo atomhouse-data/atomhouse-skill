@@ -232,3 +232,28 @@ node scripts/atomhouse.mjs showcase get --slug <showcase-slug>
 # Remove showcase
 node scripts/atomhouse.mjs showcase delete -a feedback
 ```
+
+---
+
+## `blog`
+
+```bash
+# Upload an image (<= 10 MiB) or video (<= 50 MiB) for a blog post
+node scripts/atomhouse.mjs blog media add --file ./cover.png
+node scripts/atomhouse.mjs blog media add --file ./demo.mp4
+
+# Publish or draft a technical article to /blog ("创作博客")
+node scripts/atomhouse.mjs blog create --title "DuckDB Tips" \
+  --summary "Fast analytics in the browser" --category tech \
+  --tags duckdb,rust --content-file ./post.md --status published
+
+# Update an existing post (by --id or --slug)
+node scripts/atomhouse.mjs blog update --slug duckdb-tips-abc123 \
+  --content-file ./post-v2.md
+
+# Browse, inspect, or delete posts
+node scripts/atomhouse.mjs blog list --category tech --order latest --limit 10
+node scripts/atomhouse.mjs blog list --mine
+node scripts/atomhouse.mjs blog get --slug duckdb-tips-abc123
+node scripts/atomhouse.mjs blog delete --slug duckdb-tips-abc123
+```
