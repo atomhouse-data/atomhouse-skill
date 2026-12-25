@@ -257,3 +257,7 @@ node scripts/atomhouse.mjs blog list --mine
 node scripts/atomhouse.mjs blog get --slug duckdb-tips-abc123
 node scripts/atomhouse.mjs blog delete --slug duckdb-tips-abc123
 ```
+
+## External Data Integrations (On-Demand)
+
+For external databases, REST APIs, SaaS/ERP connectors, webhooks, edge agents, and AI-generated mappings (`integration presets|conn|task|preview|ai-mapping|agent`), see [integrations.md](integrations.md) (kept separate so it is only loaded when needed).

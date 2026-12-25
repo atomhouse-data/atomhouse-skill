@@ -1044,3 +1044,123 @@ test('blog subcommands map to MCP blog tools', async () => {
   assert.equal(calls[4].args.filename, 'diagram.png')
   assert.equal(calls[4].args.content_base64, Buffer.from([137, 80, 78, 71]).toString('base64'))
 })
+
+test('integration subcommands call REST endpoints, auto-resolve default workspace, and support files & ai-mapping', async () => {
+  const workDir = await mkdtemp(path.join(tmpdir(), 'ah-int-cli-'))
+  const secretsFile = path.join(workDir, 'secrets.json')
+  const jsMappingFile = path.join(workDir, 'transform.js')
+  const sampleFile = path.join(workDir, 'sample.json')
+  await writeFile(secretsFile, JSON.stringify({ password: 'pg_secret_pw' }))
+  await writeFile(jsMappingFile, 'function transform(batch) { return batch; }\n')
+  await writeFile(sampleFile, JSON.stringify([{ order_id: 'o1', cents: 1990 }]))
+
+  const requests = []
+  const mockFetch = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase()
+    const body = init.body ? JSON.parse(init.body) : null
+    requests.push({ method, url, body, auth: init.headers?.authorization })
+    if (url.endsWith('/api/v1/workspaces')) {
+      return new Response(JSON.stringify([{ slug: 'myws', role: 'owner' }]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
+
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'tok_int_test'
+  const run = async (argv) => {
+    const io = makeCapture()
+    const code = await runCli([...argv, '--base-url', 'https://atomhouse.cn'], { ...io, fetch: mockFetch })
+    assert.equal(code, 0, io.err)
+    return JSON.parse(io.out)
+  }
+
+  try {
+    // Auto-resolves default workspace when -w omitted
+    await run(['integration', 'presets', '-a', 'erp'])
+    await run([
+      'integration', 'conn', 'create', '-w', 'myws', '-a', 'erp',
+      '--kind', 'postgres', '--name', 'Prod PG',
+      '--config', '{"host":"db.example.com","port":5432,"database":"erp"}',
+      '--secrets-file', secretsFile,
+    ])
+    await run(['integration', 'conn', 'test', 'c1', '-w', 'myws', '-a', 'erp'])
+    await run(['integration', 'conn', 'discover', 'c1', '-w', 'myws', '-a', 'erp'])
+    await run([
+      'integration', 'ai-mapping', '-w', 'myws', '-a', 'erp',
+      '--mode', 'script', '--connection', 'c1', '--target', 'orders', '--pk', 'id',
+      '--provider', 'deepseek', '--model', 'deepseek-chat',
+      '--instruction', '金额分转元', '--sample-file', sampleFile,
+    ])
+    await run([
+      'integration', 'preview', '-w', 'myws', '-a', 'erp',
+      '--sample-file', sampleFile, '--mapping-file', jsMappingFile, '--pk', 'order_id', '--limit', '5',
+    ])
+    await run([
+      'integration', 'task', 'create', '-w', 'myws', '-a', 'erp',
+      '--name', 'Sync Orders', '--connection', 'c1', '--target', 'orders',
+      '--write-mode', 'upsert', '--pk', 'id', '--version-col', 'updated_at',
+      '--source', '{"table":"orders","sync_strategy":"incremental","lookback_secs":60}',
+      '--schedule', '{"mode":"cron","cron":"*/15 * * * *","tz":"Asia/Shanghai"}',
+      '--mapping-file', jsMappingFile,
+    ])
+    await run(['integration', 'task', 'enable', 't1', '-w', 'myws', '-a', 'erp'])
+    await run(['integration', 'task', 'run', 't1', '-w', 'myws', '-a', 'erp'])
+    await run(['integration', 'task', 'refull', 't1', '-w', 'myws', '-a', 'erp', '--truncate'])
+    await run(['integration', 'task', 'runs', 't1', '-w', 'myws', '-a', 'erp', '--limit', '10'])
+    await run(['integration', 'task', 'dlq', 't1', '-w', 'myws', '-a', 'erp', '--limit', '20'])
+    await run(['integration', 'task', 'replay', 't1', '-w', 'myws', '-a', 'erp', '--all'])
+    await run(['integration', 'agent', 'create', 'Factory Edge', '-w', 'myws', '-a', 'erp'])
+    await run(['integration', 'agent', 'revoke', 'ag1', '-w', 'myws', '-a', 'erp'])
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(workDir, { recursive: true, force: true })
+  }
+
+  const base = 'https://atomhouse.cn/api/v1/workspaces/myws/apps/erp/integrations'
+  assert.equal(requests[0].url, 'https://atomhouse.cn/api/v1/workspaces')
+  assert.equal(requests[1].url, `${base}/presets`)
+  assert.equal(requests[2].method, 'POST')
+  assert.equal(requests[2].url, `${base}/connections`)
+  assert.deepEqual(requests[2].body.secrets, { password: 'pg_secret_pw' })
+  assert.equal(requests[3].url, `${base}/connections/c1/test`)
+  assert.equal(requests[4].url, `${base}/connections/c1/discover`)
+
+  const aiReq = requests[5]
+  assert.equal(aiReq.url, `${base}/ai-generate-mapping`)
+  assert.equal(aiReq.body.mode, 'script')
+  assert.equal(aiReq.body.provider, 'deepseek')
+  assert.equal(aiReq.body.model, 'deepseek-chat')
+  assert.equal(aiReq.body.instruction, '金额分转元')
+  assert.equal(aiReq.body.sample_rows.length, 1)
+
+  const prevReq = requests[6]
+  assert.equal(prevReq.url, `${base}/preview-transform`)
+  assert.equal(prevReq.body.mapping.mode, 'script')
+  assert.match(prevReq.body.mapping.script, /function transform/)
+
+  const createTaskReq = requests[7]
+  assert.equal(createTaskReq.url, `${base}/tasks`)
+  assert.equal(createTaskReq.body.target_table, 'orders')
+  assert.equal(createTaskReq.body.write_mode, 'upsert')
+  assert.deepEqual(createTaskReq.body.pk_columns, ['id'])
+  assert.equal(createTaskReq.body.mapping.mode, 'script')
+
+  assert.equal(requests[8].url, `${base}/tasks/t1/enable`)
+  assert.equal(requests[9].url, `${base}/tasks/t1/run`)
+  assert.equal(requests[10].url, `${base}/tasks/t1/refull`)
+  assert.equal(requests[10].body.truncate_target, true)
+  assert.equal(requests[11].url, `${base}/tasks/t1/runs?limit=10`)
+  assert.equal(requests[12].url, `${base}/tasks/t1/dead-letters?limit=20`)
+  assert.equal(requests[13].url, `${base}/tasks/t1/dead-letters/replay`)
+  assert.equal(requests[13].body.all_pending, true)
+  assert.equal(requests[14].url, `${base}/agents`)
+  assert.equal(requests[14].body.name, 'Factory Edge')
+  assert.equal(requests[15].url, `${base}/agents/ag1/revoke`)
+})

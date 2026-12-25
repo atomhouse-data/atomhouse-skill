@@ -1,6 +1,6 @@
 ---
 name: atomhouse
-version: 0.7.9
+version: 0.7.15
 description: "Build a working web app on atomhouse, a self-hosted data platform: create an app, design tables, query them with DuckDB SQL, add JS functions and scheduled or row-change triggers, store objects, publish a static site, and scope rows and columns per user. Configure the built-in AI agent with a workspace model, built-in tools, AI-trigger functions, external MCP servers (static token or OAuth), and per-app tool allowlists. Use when the user mentions atomhouse, or asks for a website, backend, form app or admin panel *with accounts and a database*, an AI agent or MCP-backed app, or wants to create tables, query data, configure an agent or publish a page on this platform. Not for a static page with no data behind it."
 triggers: ["atomhouse", "build a web app with accounts and a database", "create tables and query data", "build a form app or admin panel", "configure a built-in AI agent or MCP tools", "publish a static site"]
 ---
@@ -40,7 +40,7 @@ node "$CLI" claim <USER-CODE> --wait               # same-IP claim (polls 6s up 
 ```
 
 - **`-w / --workspace <slug>`**: **Optional everywhere** — defaults to your default workspace; pass `-w` to target another workspace.
-- **`-a / --app <slug>`**: **Required for all in-app resources** (`app update/ai/access/role`, `table`, `sql`, `object`, `site`, `fn`, `release`, `showcase share/delete/media`). Omitted for `login`, `claim`, `whoami`, `token`, `workspace *`, `app create`, `showcase list`, `showcase get --slug`, and `blog *`.
+- **`-a / --app <slug>`**: **Required for all in-app resources** (`app update/ai/access/role`, `table`, `sql`, `object`, `site`, `fn`, `release`, `showcase share/delete/media`, `integration`). Omitted for `login`, `claim`, `whoami`, `token`, `workspace *`, `app create`, `showcase list`, `showcase get --slug`, and `blog *`.
 - Run `node "$CLI" capabilities` before relying on newer/optional tools (older self-hosted servers may not support every command; e.g. `app update` returns `unknown tool "update_app"` if unsupported).
 - `whoami` and `workspace info` automatically check `skill_version` and upgrade the skill from the server if a newer version is available (disable via `ATOMHOUSE_NO_AUTO_UPGRADE=1` or `--no-upgrade`; or run `node "$CLI" upgrade [--check]` manually).
 - Run `node "$CLI" <resource> --help` anytime to see `<required>` vs `[optional]` flags.
@@ -58,6 +58,7 @@ node "$CLI" claim <USER-CODE> --wait               # same-IP claim (polls 6s up 
 | **Sites, Domains & HTTP** | `site`, `release` | Publish static sites, upload files, manage preview/live releases, bind custom domains (`domain`), allowlist browser `fetch` (`origins`), seal server-side API secrets (`connection`) |
 | **Showcases** | `showcase` | Share published sites to the public `/showcases` gallery, upload screenshots/videos, browse or inspect showcases |
 | **Blog** | `blog` | Publish technical articles (Markdown + images/videos) to `/blog`, upload media, browse or edit posts |
+| **Data Integrations** | `integration` | Sync external DBs, REST APIs, SaaS/ERP, webhooks, or edge agents into tables (low-frequency — read [reference/integrations.md](reference/integrations.md) only when needed) |
 
 ## 5. Core CLI Workflows
 
@@ -103,7 +104,8 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
    > make otherwise simple scans, counts and checksums slow and memory-hungry. See
    > [reference/data.md](reference/data.md) → "Binary files".
 
-3. **Configure roles & verify access** (before approving members — see [reference/access.md](reference/access.md)):
+3. **Create roles & verify access** (before approving members — see [reference/access.md](reference/access.md)):
+   **A new app has only the `admin` role. There is no default `member` role.** Create the app's real user roles now with `app role set` (for example `reader`, `editor`, or a domain role like `parent`) and give each the tables/rows/columns it needs. Assign people to those roles explicitly; do not assume `member` exists or create a catch-all member role unless the app really needs one.
    ```bash
    node "$CLI" app role list -a myapp
    node "$CLI" app role set reader -a myapp --description "Own rows only" \
@@ -137,6 +139,7 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
    - **Public Showcases ("分享作品")**: share a published site to `/showcases` (`showcase share|media|list|get|delete`) — details in [reference/showcases.md](reference/showcases.md).
    - **Creator Blog ("创作博客")**: publish Markdown technical articles with images/videos to `/blog` (`blog create|update|delete|list|get|media add`) — details in [reference/blog.md](reference/blog.md).
    - **WeChat Mini Program (微信小程序)**: use AtomHouse as a native Mini Program backend (`wx.login()` → Bearer token, DevTools CLI, domain whitelist, no Site required) — details in [reference/wechat-miniprogram.md](reference/wechat-miniprogram.md).
+   - **External Data Integrations ("集成", low-frequency)**: sync external DBs (Postgres/MySQL/SQL Server/Oracle/ClickHouse), REST APIs, SaaS/ERP, webhooks, or on-prem edge agents with visual/JS transforms and AI-generated mappings (`integration conn|task|preview|ai-mapping|agent`) — read [reference/integrations.md](reference/integrations.md) ONLY when needed.
 
 ## 6. Generated App REST API (Quick Rules)
 
@@ -171,4 +174,5 @@ Resolve links against this `SKILL.md` directory (not your project cwd):
 | [reference/showcases.md](reference/showcases.md) | sharing a published site to `/showcases` or browsing the public showcase gallery |
 | [reference/blog.md](reference/blog.md) | publishing, editing, or browsing technical articles in `/blog` |
 | [reference/wechat-miniprogram.md](reference/wechat-miniprogram.md) | building a native WeChat Mini Program (`wx.login()`, DevTools CLI, domain whitelist, `wx.request` helper) |
+| [reference/integrations.md](reference/integrations.md) | syncing external databases, REST APIs, SaaS/ERP, webhooks, or edge agents into AtomHouse tables (low-frequency — do NOT preload) |
 | [reference/mcp-fallback.md](reference/mcp-fallback.md) | Node 14+ is unavailable and you must fall back to `curl` + `/api/v1/mcp` |

@@ -6,7 +6,7 @@ Read this when an app has multiple users, needs row/column scoping, or returns p
 
 - **Workspace `owner` / `admin`**: can create/update apps, manage members, define/assign/revoke app roles, deploy functions, publish/upload sites, and review access requests.
 - **Workspace `member`**: can only use apps where granted an app role; cannot create apps, deploy functions, publish sites, run DDL, or manage roles (`403`).
-- **Built-in app roles**: `admin` and `member`. Both read and write **every** table by default — if members should only see their own rows or a subset of columns, define a narrower custom role *before* approving access requests. Note: `fn deploy`, `site publish/upload`, and DDL require workspace `owner`/`admin` (or app `admin` role); custom narrow roles return `403`.
+- **Built-in app role**: only `admin`. It covers every table and cannot be deleted or redefined. A new app has **no default `member` role** — create every user-facing role explicitly with `app role set` before assigning people or approving access requests. Define the rows and columns each role needs; a role that is not listed gets no tables by default. Note: `fn deploy`, `site publish/upload`, and DDL require workspace `owner`/`admin` (or app `admin` role); custom narrow roles return `403`.
 
 ## 2. Defining & Assigning Scoped App Roles
 
@@ -19,14 +19,15 @@ CLI="<skill-dir>/scripts/atomhouse.mjs"
 node "$CLI" app role set reader -a my-app --label '{"zh":"只读成员","en":"Reader"}' --description "Read own notes only" \
   --json '{"tables":[{"table":"notes","can_read":true,"can_write":false,"read_filter":"owner_id = {user_id}","read_columns":["id","title","created_at"]}]}'
 
-# List roles, assign, revoke, or delete (default `member` can be deleted once custom roles exist; `admin` cannot)
+# List roles, assign, revoke, or delete (create roles first; `admin` cannot be deleted)
 node "$CLI" app role list -a my-app
 node "$CLI" app role assign reader -a my-app --email alice@example.com
 node "$CLI" app role revoke -a my-app --email alice@example.com
-node "$CLI" app role delete member -a my-app
+node "$CLI" app role delete reader -a my-app
 ```
 
 > **Pitfalls:**
+> - **Create the role before using it.** `app role assign` only accepts a role that already exists. New apps have only `admin`; there is no default `member`. For example, create `reader` first, then assign it.
 > - `app role assign` **only grants or replaces** a role — it **never revokes** access. Never run `assign admin` to clean up; use `app role revoke` (and `workspace member remove` to remove workspace membership).
 > - If a column referenced by `read_filter` (`owner_id = {user_id}`) is `NULL`, the row matches nobody. Ensure inserts/triggers populate `owner_id` (`NOT NULL`).
 

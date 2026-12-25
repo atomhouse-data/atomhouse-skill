@@ -4,10 +4,18 @@ Read this only when sharing a published site to `/showcases` and `/showcases/{sl
 
 ## Limits & Options
 
-- **Categories**: `ai`, `productivity`, `team`, `life`, `games`, `templates`, `tools` (default `tools`).
+- **Categories**: `ai`, `business` (CRM, helpdesk, inventory, supply chain and other business operations), `productivity`, `life`, `games`, `tools` (default `tools`). Tags are free-form search keywords: 3–5 short, reusable domain/use-case terms, consistent spelling.
 - **Access modes**: `open` (default), `approval`, `invite`.
 - **Statuses**: `published` (default) or `draft`.
 - **Media limits**: up to 10 items per showcase (`image/png`, `image/jpeg`, `image/webp`, `image/gif` <= 5 MiB; `video/mp4`, `video/webm` <= 30 MiB).
+
+## Clone templates
+
+Enabling cloning stores a template snapshot at that moment; a clone reads that snapshot rather than live source data. Tables, SQL models, functions/triggers, roles and safe AI settings are copied from it. **All tables' current rows are copied by default** (up to 200 rows per table / 1 MiB total), so check that the shared data contains no account or other personal information. Set `copy_data: false` (the “Copy table data” switch in the editor) to copy structure/configuration only. Rows added or changed later are not included automatically. Editing showcase metadata keeps the snapshot; changing `copy_data` or passing `refresh_snapshot: true` (tick “Refresh data snapshot” in the editor) rebuilds it from current data.
+
+On clone, row values in `owner_id` (also `ownerId` / `owner-id`) columns are rewritten to the cloning user, so `owner_id = {user_id}` role filters apply to the new copy. NULL stays NULL. Credentials are never copied. Before a paid-template order is created, `purchase` checks the selected workspace's app allowance: if it is full the request is refused with `limit_exceeded` and no order exists, so the user sees the limit message instead of a payment page.
+
+Credentials are never copied: app runtime tokens, AI provider API keys, external MCP tokens/OAuth, site connection secrets. AI provider/model selection survives only when the target workspace has the same connection/model; otherwise the clone falls back to its own default. Shared schedule intervals may be increased to the target workspace plan's minimum, and the clone response reports such adjustments.
 
 ## CLI Commands
 

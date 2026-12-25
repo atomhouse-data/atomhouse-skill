@@ -17,6 +17,7 @@ Resolve every link against the directory containing `SKILL.md` (not your project
 | [showcases.md](showcases.md) | sharing a published site to `/showcases` or browsing the public showcase gallery |
 | [blog.md](blog.md) | publishing, editing, or browsing technical articles in `/blog` |
 | [wechat-miniprogram.md](wechat-miniprogram.md) | building a native WeChat Mini Program (`wx.login()`, DevTools CLI, domain whitelist, `wx.request` helper) |
+| [integrations.md](integrations.md) | syncing external databases, REST APIs, SaaS/ERP, webhooks, or edge agents into AtomHouse tables (low-frequency — do NOT preload) |
 | [mcp-fallback.md](mcp-fallback.md) | Node 14+ is unavailable and you must fall back to `curl` + `/api/v1/mcp` |
 
 The main document is [SKILL.md](../SKILL.md).

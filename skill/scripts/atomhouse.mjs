@@ -32,11 +32,12 @@ Resources:
   release    list | create | promote <release> | discard <release>
   showcase   list | get | share | delete | media <add|delete>
   blog       list | get | create | update | delete | media add
+  integration presets | conn <...> | task <...> | preview | ai-mapping | agent <...>
 
 Run \`node scripts/atomhouse.mjs <resource> --help\` for resource-specific flags.
 Scope rules:
   -w / --workspace  Optional everywhere (defaults to your default workspace; pass -w to switch)
-  -a / --app        Required for all in-app resources (app update/ai/access/role, table, sql, object, site, fn, release, showcase share/delete/media)
+  -a / --app        Required for all in-app resources (app update/ai/access/role, table, sql, object, site, fn, release, showcase share/delete/media, integration)
                     Omitted for auth commands, workspace *, app create, showcase list, showcase get --slug, and blog *
 Required args use <...>; optional args use [...].
 Common flags: -w/--workspace SLUG, -a/--app SLUG, -s/--site SLUG, --json JSON, --data-file PATH, --base-url URL, --account NAME
@@ -127,6 +128,35 @@ const RESOURCE_HELP = {
   blog update <--id ID | --slug SLUG> [--title TITLE] [--summary TEXT] [--content MD | --content-file PATH] [--cover URL] [--category C] [--tags t1,t2] [--status published|draft]
   blog delete <--id ID | --slug SLUG>
   blog media add --file PATH [--content-type MIME] [--name FILENAME]`,
+  integration: `integration — External Data Integrations (DB / API / MQ / SaaS / Webhook / Edge Agent)
+  integration presets -a <app>
+  integration conn list -a <app>
+  integration conn create -a <app> --kind <kind> --name <name> [--config '<json>'] [--secrets-file PATH | --secrets '<json>'] [--agent ID] [--json/--data-file]
+  integration conn update <conn-id> -a <app> [--name <name>] [--config '<json>'] [--secrets-file PATH | --secrets '<json>'] [--agent ID] [--json/--data-file]
+  integration conn test <conn-id> -a <app>
+  integration conn test-draft -a <app> --kind <kind> [--connection ID] [--config '<json>'] [--secrets-file PATH | --secrets '<json>'] [--agent ID] [--json/--data-file]
+  integration conn discover <conn-id> -a <app>
+  integration conn delete <conn-id> -a <app>
+  integration task list -a <app>
+  integration task create -a <app> --name <name> --target <table > [--connection ID | --webhook] [--kind K] [--source '<json>'] [--write-mode upsert|insert_ignore|append] [--pk c1,c2] [--version-col COL] [--error-policy dead_letter|fail_fast] [--schedule '<json>'] [--mapping '<json>' | --mapping-file PATH] [--webhook-auth token|hmac_sha256] [--json/--data-file]
+  integration task update <task-id> -a <app> [--name <name>] [--target <table>] [--source '<json>'] [--write-mode M] [--pk c1,c2] [--version-col COL] [--error-policy P] [--schedule '<json>'] [--mapping '<json>' | --mapping-file PATH] [--json/--data-file]
+  integration task enable <task-id> -a <app>
+  integration task pause <task-id> -a <app>
+  integration task run <task-id> -a <app>
+  integration task refull <task-id> -a <app> [--truncate]
+  integration task cancel <task-id> -a <app>
+  integration task reset-cursor <task-id> -a <app>
+  integration task preview <task-id> -a <app> [--limit N]
+  integration task runs <task-id> -a <app> [--limit N]
+  integration task dlq <task-id> -a <app> [--limit N]
+  integration task replay <task-id> -a <app> [--all | --ids id1,id2] [--ignore]
+  integration task rotate-secret <task-id> -a <app>
+  integration task delete <task-id> -a <app>
+  integration preview -a <app> [--connection ID] [--source '<json>'] [--sample-file PATH] [--mapping '<json>' | --mapping-file PATH] [--pk c1,c2] [--limit N] [--json/--data-file]
+  integration ai-mapping -a <app> [--mode config|script] [--instruction TEXT] [--provider P] [--model M] [--lang zh|en] [--connection ID] [--source '<json>'] [--sample-file PATH] [--target TABLE] [--pk c1,c2] [--mapping-file PATH] [--json/--data-file]
+  integration agent list -a <app>
+  integration agent create <name> -a <app>
+  integration agent revoke <agent-id> -a <app>`,
 }
 
 export function configRoot() {
@@ -328,6 +358,10 @@ function parseFlags(argv) {
     '--tagline': 'tagline', '--description-file': 'descriptionFile', '--category': 'category',
     '--access-mode': 'accessMode', '--q': 'q', '--order': 'order', '--caption': 'caption',
     '--summary': 'summary', '--content-file': 'contentFile', '--cover': 'cover', '--id': 'id',
+    '--connection': 'connection', '--target': 'target', '--write-mode': 'writeMode',
+    '--version-col': 'versionCol', '--error-policy': 'errorPolicy', '--webhook-auth': 'webhookAuth',
+    '--agent': 'agent', '--mode': 'mode', '--instruction': 'instruction', '--lang': 'lang',
+    '--secrets-file': 'secretsFile', '--mapping-file': 'mappingFile', '--sample-file': 'sampleFile',
   }
   const numFlags = {
     '--limit': 'limit', '--offset': 'offset', '--timeout-ms': 'timeoutMs',
@@ -337,8 +371,9 @@ function parseFlags(argv) {
   const jsonFlags = {
     '--filters': 'filters', '--sort': 'sort', '--columns': 'columns',
     '--updates': 'updates', '--keys': 'keys', '--body': 'body', '--query': 'query',
+    '--config': 'config', '--secrets': 'secrets', '--schedule': 'schedule', '--mapping': 'mapping',
   }
-  const csvFlags = { '--primary-key': 'primaryKey', '--sources': 'sources', '--users': 'users', '--roles': 'roles', '--tags': 'tags' }
+  const csvFlags = { '--primary-key': 'primaryKey', '--pk': 'pk', '--ids': 'ids', '--sources': 'sources', '--users': 'users', '--roles': 'roles', '--tags': 'tags' }
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -364,6 +399,9 @@ function parseFlags(argv) {
     else if (a === '--disable') opts.enabledFlag = false
     else if (a === '--ai-tool') opts.aiToolFlag = true
     else if (a === '--no-ai-tool') opts.aiToolFlag = false
+    else if (a === '--webhook') opts.webhook = true
+    else if (a === '--truncate') opts.truncate = true
+    else if (a === '--ignore') opts.ignore = true
     else if (key === '--external-mcp') opts.externalMcp = parseBool(take())
     else if (key === '--requests-open') opts.requestsOpen = parseBool(take())
     else if (key === '--guest-ai') opts.guestAi = parseBool(take())
@@ -1469,6 +1507,346 @@ function decodeStructuredBytes(result) {
     : Buffer.from(sc?.content ?? formatToolOutput(result), 'utf8')
 }
 
+async function resolveWorkspaceForRest(fetchImpl, baseUrl, token, explicitWs) {
+  if (explicitWs && String(explicitWs).trim()) return String(explicitWs).trim()
+  const list = await fetchJson(fetchImpl, `${baseUrl}/api/v1/workspaces`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${token}` },
+  })
+  if (Array.isArray(list) && list.length > 0) {
+    const def = list.find((w) => w && (w.is_default || w.role === 'owner')) || list[0]
+    if (def?.slug) return def.slug
+  }
+  throw new Error('could not determine default workspace; pass -w / --workspace <slug>')
+}
+
+async function readJsonFileArg(filePath, label) {
+  const raw = await readFile(path.resolve(filePath), 'utf8')
+  try {
+    return JSON.parse(raw)
+  } catch (e) {
+    throw new Error(`invalid JSON in ${label} (${filePath}): ${e.message}`)
+  }
+}
+
+async function readMappingArg(opts, extra) {
+  if (opts.mappingFile) {
+    const fp = path.resolve(opts.mappingFile)
+    const raw = await readFile(fp, 'utf8')
+    if (fp.toLowerCase().endsWith('.js')) {
+      return { mode: 'script', fields: [], script: raw, lookups: {} }
+    }
+    return parseJsonArg(raw, `--mapping-file (${opts.mappingFile})`)
+  }
+  if (opts.mapping !== undefined) return opts.mapping
+  if (extra.mapping !== undefined) return extra.mapping
+  return undefined
+}
+
+async function readSampleRowsArg(opts, extra) {
+  if (opts.sampleFile) {
+    const parsed = await readJsonFileArg(opts.sampleFile, '--sample-file')
+    if (Array.isArray(parsed)) return parsed
+    if (parsed && typeof parsed === 'object') return [parsed]
+    throw new Error('--sample-file must contain a JSON object or array of objects')
+  }
+  if (Array.isArray(extra.sample_rows)) return extra.sample_rows
+  return undefined
+}
+
+async function runIntegrationCommand(positionals, opts, stdin, { fetchImpl, baseUrl, token, out, err }) {
+  const sub = positionals[1]
+  if (!sub) {
+    out(RESOURCE_HELP.integration)
+    return 0
+  }
+  const app = requireVal(opts.app, '--app')
+  const ws = await resolveWorkspaceForRest(fetchImpl, baseUrl, token, opts.workspace)
+  const extra = await readExtraJson(opts, stdin)
+  const basePath = `${baseUrl}/api/v1/workspaces/${encodeURIComponent(ws)}/apps/${encodeURIComponent(app)}/integrations`
+  const apiReq = (method, rel, body) =>
+    fetchJson(fetchImpl, `${basePath}${rel}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    })
+
+  if (opts.secrets !== undefined && !opts.secretsFile) {
+    err('Warning: --secrets exposes credentials in process lists and shell history; prefer --secrets-file <PATH>.')
+  }
+
+  const readSecrets = async () => {
+    if (opts.secretsFile) return readJsonFileArg(opts.secretsFile, '--secrets-file')
+    if (opts.secrets !== undefined) return opts.secrets
+    if (extra.secrets !== undefined) return extra.secrets
+    return undefined
+  }
+
+  if (sub === 'presets') {
+    const res = await apiReq('GET', '/presets')
+    out(JSON.stringify(res, null, 2))
+    return 0
+  }
+
+  if (sub === 'conn' || sub === 'connection' || sub === 'connections') {
+    const action = positionals[2]
+    if (action === 'list') {
+      out(JSON.stringify(await apiReq('GET', '/connections'), null, 2))
+      return 0
+    }
+    if (action === 'create') {
+      const secrets = await readSecrets()
+      const body = {
+        ...extra,
+        ...(opts.kind ? { kind: opts.kind } : {}),
+        ...(opts.name ? { name: opts.name } : {}),
+        ...(opts.config !== undefined ? { public_config: opts.config } : {}),
+        ...(secrets !== undefined ? { secrets } : {}),
+        ...(opts.agent !== undefined ? { agent_id: opts.agent || null } : {}),
+      }
+      requireVal(body.kind, '--kind')
+      requireVal(body.name, '--name')
+      out(JSON.stringify(await apiReq('POST', '/connections', body), null, 2))
+      return 0
+    }
+    if (action === 'test-draft') {
+      const secrets = await readSecrets()
+      const body = {
+        ...extra,
+        ...(opts.kind ? { kind: opts.kind } : {}),
+        ...(opts.connection ? { connection_id: opts.connection } : {}),
+        ...(opts.config !== undefined ? { public_config: opts.config } : {}),
+        ...(secrets !== undefined ? { secrets } : {}),
+        ...(opts.agent !== undefined ? { agent_id: opts.agent || null } : {}),
+      }
+      requireVal(body.kind, '--kind')
+      out(JSON.stringify(await apiReq('POST', '/connections/test-draft', body), null, 2))
+      return 0
+    }
+    if (action === 'update') {
+      const id = requireVal(positionals[3], '<conn-id>')
+      const secrets = await readSecrets()
+      const body = {
+        ...extra,
+        ...(opts.name ? { name: opts.name } : {}),
+        ...(opts.config !== undefined ? { public_config: opts.config } : {}),
+        ...(secrets !== undefined ? { secrets } : {}),
+        ...(opts.agent !== undefined ? { agent_id: opts.agent || null } : {}),
+      }
+      out(JSON.stringify(await apiReq('PATCH', `/connections/${encodeURIComponent(id)}`, body), null, 2))
+      return 0
+    }
+    if (action === 'test') {
+      const id = requireVal(positionals[3], '<conn-id>')
+      out(JSON.stringify(await apiReq('POST', `/connections/${encodeURIComponent(id)}/test`, {}), null, 2))
+      return 0
+    }
+    if (action === 'discover') {
+      const id = requireVal(positionals[3], '<conn-id>')
+      out(JSON.stringify(await apiReq('POST', `/connections/${encodeURIComponent(id)}/discover`, {}), null, 2))
+      return 0
+    }
+    if (action === 'delete') {
+      const id = requireVal(positionals[3], '<conn-id>')
+      out(JSON.stringify(await apiReq('DELETE', `/connections/${encodeURIComponent(id)}`), null, 2))
+      return 0
+    }
+    throw new Error('usage: integration conn <list|create|update|test|test-draft|discover|delete> -a <app>')
+  }
+
+  if (sub === 'task' || sub === 'tasks') {
+    const action = positionals[2]
+    if (action === 'list') {
+      out(JSON.stringify(await apiReq('GET', '/tasks'), null, 2))
+      return 0
+    }
+    if (action === 'create') {
+      const mapping = await readMappingArg(opts, extra)
+      const sourceCfg = opts.source !== undefined ? parseJsonArg(opts.source, '--source') : extra.source_config
+      const pkCols = opts.pk || opts.primaryKey || extra.pk_columns
+      const body = {
+        ...extra,
+        ...(opts.name ? { name: opts.name } : {}),
+        ...(opts.webhook ? { kind: 'webhook', connection_id: null } : {}),
+        ...(opts.kind ? { kind: opts.kind } : {}),
+        ...(opts.connection ? { connection_id: opts.connection } : {}),
+        ...(sourceCfg !== undefined ? { source_config: sourceCfg } : {}),
+        ...(opts.target ? { target_table: opts.target } : {}),
+        ...(opts.writeMode ? { write_mode: opts.writeMode } : {}),
+        ...(pkCols !== undefined ? { pk_columns: pkCols } : {}),
+        ...(opts.versionCol !== undefined ? { version_column: opts.versionCol || null } : {}),
+        ...(opts.errorPolicy ? { error_policy: opts.errorPolicy } : {}),
+        ...(opts.schedule !== undefined ? { schedule: opts.schedule } : {}),
+        ...(opts.webhookAuth ? { webhook_auth_mode: opts.webhookAuth } : {}),
+        ...(mapping !== undefined ? { mapping } : {}),
+      }
+      requireVal(body.name, '--name')
+      requireVal(body.target_table, '--target')
+      out(JSON.stringify(await apiReq('POST', '/tasks', body), null, 2))
+      return 0
+    }
+    if (action === 'update') {
+      const id = requireVal(positionals[3], '<task-id>')
+      const mapping = await readMappingArg(opts, extra)
+      const sourceCfg = opts.source !== undefined ? parseJsonArg(opts.source, '--source') : extra.source_config
+      const pkCols = opts.pk || opts.primaryKey || extra.pk_columns
+      const body = {
+        ...extra,
+        ...(opts.name ? { name: opts.name } : {}),
+        ...(sourceCfg !== undefined ? { source_config: sourceCfg } : {}),
+        ...(opts.target ? { target_table: opts.target } : {}),
+        ...(opts.writeMode ? { write_mode: opts.writeMode } : {}),
+        ...(pkCols !== undefined ? { pk_columns: pkCols } : {}),
+        ...(opts.versionCol !== undefined ? { version_column: opts.versionCol || null } : {}),
+        ...(opts.errorPolicy ? { error_policy: opts.errorPolicy } : {}),
+        ...(opts.schedule !== undefined ? { schedule: opts.schedule } : {}),
+        ...(opts.webhookAuth ? { webhook_auth_mode: opts.webhookAuth } : {}),
+        ...(mapping !== undefined ? { mapping } : {}),
+      }
+      out(JSON.stringify(await apiReq('PATCH', `/tasks/${encodeURIComponent(id)}`, body), null, 2))
+      return 0
+    }
+    if (action === 'enable') {
+      const id = requireVal(positionals[3], '<task-id>')
+      out(JSON.stringify(await apiReq('POST', `/tasks/${encodeURIComponent(id)}/enable`, {}), null, 2))
+      return 0
+    }
+    if (action === 'pause') {
+      const id = requireVal(positionals[3], '<task-id>')
+      out(JSON.stringify(await apiReq('POST', `/tasks/${encodeURIComponent(id)}/pause`, {}), null, 2))
+      return 0
+    }
+    if (action === 'run') {
+      const id = requireVal(positionals[3], '<task-id>')
+      out(JSON.stringify(await apiReq('POST', `/tasks/${encodeURIComponent(id)}/run`, { full_reconcile: false }), null, 2))
+      return 0
+    }
+    if (action === 'refull') {
+      const id = requireVal(positionals[3], '<task-id>')
+      out(JSON.stringify(await apiReq('POST', `/tasks/${encodeURIComponent(id)}/refull`, { truncate_target: Boolean(opts.truncate) }), null, 2))
+      return 0
+    }
+    if (action === 'cancel') {
+      const id = requireVal(positionals[3], '<task-id>')
+      out(JSON.stringify(await apiReq('POST', `/tasks/${encodeURIComponent(id)}/cancel`, {}), null, 2))
+      return 0
+    }
+    if (action === 'reset-cursor') {
+      const id = requireVal(positionals[3], '<task-id>')
+      out(JSON.stringify(await apiReq('POST', `/tasks/${encodeURIComponent(id)}/reset-cursor`, {}), null, 2))
+      return 0
+    }
+    if (action === 'rotate-secret') {
+      const id = requireVal(positionals[3], '<task-id>')
+      out(JSON.stringify(await apiReq('POST', `/tasks/${encodeURIComponent(id)}/rotate-webhook-secret`, {}), null, 2))
+      return 0
+    }
+    if (action === 'preview') {
+      const id = requireVal(positionals[3], '<task-id>')
+      const body = { ...extra, ...(opts.limit !== undefined ? { limit: opts.limit } : {}) }
+      out(JSON.stringify(await apiReq('POST', `/tasks/${encodeURIComponent(id)}/preview`, body), null, 2))
+      return 0
+    }
+    if (action === 'runs') {
+      const id = requireVal(positionals[3], '<task-id>')
+      const q = opts.limit !== undefined ? `?limit=${encodeURIComponent(opts.limit)}` : ''
+      out(JSON.stringify(await apiReq('GET', `/tasks/${encodeURIComponent(id)}/runs${q}`), null, 2))
+      return 0
+    }
+    if (action === 'dlq' || action === 'dead-letters') {
+      const id = requireVal(positionals[3], '<task-id>')
+      const q = opts.limit !== undefined ? `?limit=${encodeURIComponent(opts.limit)}` : ''
+      out(JSON.stringify(await apiReq('GET', `/tasks/${encodeURIComponent(id)}/dead-letters${q}`), null, 2))
+      return 0
+    }
+    if (action === 'replay') {
+      const id = requireVal(positionals[3], '<task-id>')
+      const body = {
+        ...extra,
+        ...(opts.all ? { all_pending: true } : {}),
+        ...(opts.ids ? { ids: opts.ids } : {}),
+        ...(opts.ignore ? { ignore: true } : {}),
+      }
+      if (!body.all_pending && (!Array.isArray(body.ids) || body.ids.length === 0)) {
+        throw new Error('usage: integration task replay <task-id> -a <app> <--all | --ids id1,id2> [--ignore]')
+      }
+      out(JSON.stringify(await apiReq('POST', `/tasks/${encodeURIComponent(id)}/dead-letters/replay`, body), null, 2))
+      return 0
+    }
+    if (action === 'delete') {
+      const id = requireVal(positionals[3], '<task-id>')
+      out(JSON.stringify(await apiReq('DELETE', `/tasks/${encodeURIComponent(id)}`), null, 2))
+      return 0
+    }
+    throw new Error('usage: integration task <list|create|update|enable|pause|run|refull|cancel|reset-cursor|preview|runs|dlq|replay|rotate-secret|delete> -a <app>')
+  }
+
+  if (sub === 'preview') {
+    const mapping = await readMappingArg(opts, extra)
+    const sampleRows = await readSampleRowsArg(opts, extra)
+    const sourceCfg = opts.source !== undefined ? parseJsonArg(opts.source, '--source') : extra.source_config
+    const pkCols = opts.pk || opts.primaryKey || extra.pk_columns
+    const body = {
+      ...extra,
+      ...(opts.connection ? { connection_id: opts.connection } : {}),
+      ...(sourceCfg !== undefined ? { source_config: sourceCfg } : {}),
+      ...(sampleRows !== undefined ? { sample_rows: sampleRows } : {}),
+      ...(mapping !== undefined ? { mapping } : {}),
+      ...(pkCols !== undefined ? { pk_columns: pkCols } : {}),
+      ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+    }
+    out(JSON.stringify(await apiReq('POST', '/preview-transform', body), null, 2))
+    return 0
+  }
+
+  if (sub === 'ai-mapping') {
+    const currentMapping = await readMappingArg(opts, extra)
+    const sampleRows = await readSampleRowsArg(opts, extra)
+    const sourceCfg = opts.source !== undefined ? parseJsonArg(opts.source, '--source') : extra.source_config
+    const pkCols = opts.pk || opts.primaryKey || extra.pk_columns
+    const body = {
+      ...extra,
+      ...(opts.mode ? { mode: opts.mode } : {}),
+      ...(opts.instruction ? { instruction: opts.instruction } : {}),
+      ...(opts.provider ? { provider: opts.provider } : {}),
+      ...(opts.model ? { model: opts.model } : {}),
+      ...(opts.lang ? { language: opts.lang } : {}),
+      ...(opts.connection ? { connection_id: opts.connection } : {}),
+      ...(sourceCfg !== undefined ? { source_config: sourceCfg } : {}),
+      ...(sampleRows !== undefined ? { sample_rows: sampleRows } : {}),
+      ...(opts.target ? { target_table: opts.target } : {}),
+      ...(pkCols !== undefined ? { pk_columns: pkCols } : {}),
+      ...(currentMapping !== undefined ? { current_mapping: currentMapping } : {}),
+    }
+    out(JSON.stringify(await apiReq('POST', '/ai-generate-mapping', body), null, 2))
+    return 0
+  }
+
+  if (sub === 'agent' || sub === 'agents') {
+    const action = positionals[2]
+    if (action === 'list') {
+      out(JSON.stringify(await apiReq('GET', '/agents'), null, 2))
+      return 0
+    }
+    if (action === 'create') {
+      const name = requireVal(positionals[3] || opts.name || extra.name, '<name>')
+      out(JSON.stringify(await apiReq('POST', '/agents', { ...extra, name }), null, 2))
+      return 0
+    }
+    if (action === 'revoke') {
+      const id = requireVal(positionals[3], '<agent-id>')
+      out(JSON.stringify(await apiReq('POST', `/agents/${encodeURIComponent(id)}/revoke`, {}), null, 2))
+      return 0
+    }
+    throw new Error('usage: integration agent <list|create|revoke> -a <app>')
+  }
+
+  throw new Error(`unknown integration subcommand "${sub}". Run \`integration --help\` for usage.`)
+}
+
 export async function runCli(
   argv,
   {
@@ -1678,6 +2056,10 @@ export async function runCli(
     }
     out(JSON.stringify({ site: targetSite.slug, dir: outDir, files: saved }, null, 2))
     return 0
+  }
+
+  if (cmd === 'integration' || cmd === 'integrations') {
+    return runIntegrationCommand(positionals, opts, stdin, { fetchImpl, baseUrl, token, out, err })
   }
 
   if (cmd === 'site' && positionals[1] === 'connection' && positionals[2] === 'set' && opts.authSecret !== undefined && !opts.authSecretEnv) {

@@ -46,10 +46,10 @@ Best for automated builds or CI when DevTools GUI is not running:
 
 ### A. Configure AtomHouse App (`AppID` + `AppSecret`)
 Mini Programs **must not** embed `AppSecret` in client JS. Store it sealed on AtomHouse:
-- In Console: **App → 设置 → 微信小程序接入** → enter `AppID`, `AppSecret`, non-admin `default_role` (e.g. `member`), `token_ttl_days` (default `30`), and **`auto_join`**:
+- In Console: **App → 设置 → 微信小程序接入** → enter `AppID`, `AppSecret`, a `default_role` you created for the app (e.g. `visitor`; not `admin`), `token_ttl_days` (default `30`), and **`auto_join`**:
   - **Checked (`auto_join: true`)**: new WeChat users immediately receive `default_role` (open consumer Mini Programs).
   - **Unchecked (`auto_join: false`)**: new WeChat users receive `role: null` and `requires_approval: true`; they must submit an access request (`POST .../requests`) and wait for admin approval before reading app tables.
-- Never use `admin` as `default_role` (forbidden by server).
+- Never use `admin` as `default_role` (forbidden by server). New apps only have `admin`, so create the default role first with `app role set` — there is no built-in `member` role to pick.
 - **Cross-Mini-Program unified account (`unionid`)**: if multiple Mini Programs are linked to the same **WeChat Open Platform (`open.weixin.qq.com`)**, `jscode2session` returns `unionid` and AtomHouse automatically maps them to the **same** AtomHouse user account across all your Mini Programs.
 
 ### B. Configure WeChat Mini Program Server Domains (`mp.weixin.qq.com`)
@@ -74,7 +74,7 @@ In **微信公众平台 (`mp.weixin.qq.com`) → 开发管理 → 开发设置 �
 2. **Check WeChat Mini Program config** (`GET /api/v1/workspaces/{ws}/apps/{app}/auth/wechat-mini/config`):
    - If `config.wechat_app_id` is already configured and `enabled: true`, use it directly.
    - If not yet configured, ask the user to complete **only the two human-only console steps**:
-     1. In AtomHouse Console → **App → 设置 → 微信小程序接入** (give the user the direct clickable link `https://<your-atomhouse-host>/app/#/w/<ws>/apps/<app>/settings`): fill in `AppID`, `AppSecret`, non-admin `default_role` (e.g. `member`), and `auto_join` (checked for no approval, unchecked for in-app approval gate).
+     1. In AtomHouse Console → **App → 设置 → 微信小程序接入** (give the user the direct clickable link `https://<your-atomhouse-host>/app/#/w/<ws>/apps/<app>/settings`): fill in `AppID`, `AppSecret`, a `default_role` you created for the app (e.g. `visitor`; not `admin`), and `auto_join` (checked for no approval, unchecked for in-app approval gate).
      2. In WeChat MP Console (`mp.weixin.qq.com`) → **开发管理 → 开发设置 → 服务器域名**: add `https://<your-atomhouse-host>` to `request`合法域名 (and `uploadFile` / `downloadFile` / `wss://` `socket` if needed).
      3. Ask the user to simply reply **"配好了"** (or share the AppID) once done — **do NOT ask the user to manually edit `project.config.json` or paste `AppSecret` into chat**.
 3. **Scaffold / update the local Mini Program project (Agent's job)**:
