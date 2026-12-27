@@ -1,8 +1,8 @@
 ---
 name: atomhouse
-version: 0.7.17
-description: "Build and operate full-stack apps on AtomHouse: tables with DuckDB SQL, JS functions & triggers, object storage, built-in AI/MCP, role-based access, and static site hosting. Use when the user mentions AtomHouse or wants to manage/deploy hosted data apps on the platform."
-triggers: ["atomhouse", "atomhouse app", "atomhouse site", "atomhouse sql", "atomhouse integration"]
+version: 0.8.1
+description: "Build and launch hosted full-stack web apps, mini programs, forms, and admin panels on AtomHouse with isolated databases, role-based access, JS functions & scheduled triggers, object storage, and built-in AI/MCP. Use when the user mentions AtomHouse or wants to build and deploy an online app with accounts and a database. Not for local-only codebases or static pages with no backend."
+triggers: ["atomhouse", "atomhouse app", "atomhouse site", "atomhouse integration", "build and host a web app with accounts and database", "带账号和数据库的网站", "做一个可以直接上线的表单或管理后台", "给应用加 AI 助手"]
 ---
 
 # atomhouse
@@ -29,7 +29,9 @@ If `node` is missing or `< 14`, switch to [reference/mcp-fallback.md](reference/
 CLI="<skill-dir>/scripts/atomhouse.mjs"
 node "$CLI" connect --base-url https://atomhouse.cn  # idempotent: summary if signed in, auth link if not
 node "$CLI" claim <USER-CODE>                        # next turn only, after user confirms
+node "$CLI" doctor --base-url https://atomhouse.cn   # self-check Node, skill version, health, and auth
 node "$CLI" capabilities                             # list MCP tools supported by this server
+node "$CLI" logout                                   # revoke current session and clear local token
 ```
 
 - **`-w / --workspace <slug>`**: Optional everywhere — defaults to your default workspace.
@@ -57,6 +59,7 @@ node "$CLI" capabilities                             # list MCP tools supported 
 | **Full CLI Flags** | — | Complete flags & examples for all commands | [reference/cli.md](reference/cli.md) |
 | **App Runtime REST API** | — | Frontend `fetch()` / backend runtime calls inside generated apps | [reference/rest-api.md](reference/rest-api.md) |
 | **No-Node Fallback** | — | Remote MCP or `curl` JSON-RPC when Node 14+ is unavailable | [reference/mcp-fallback.md](reference/mcp-fallback.md) |
+| **Troubleshooting** | `doctor` | Common 401/403/CSRF/claim/origin issues & fixes | [reference/troubleshooting.md](reference/troubleshooting.md) |
 
 ## 4. Core CLI Workflows
 

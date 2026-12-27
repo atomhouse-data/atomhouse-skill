@@ -403,6 +403,7 @@ async function list(args) {
 
 const DELEGATED_CLI_COMMANDS = new Set([
   'connect',
+  'logout',
   'claim',
   'whoami',
   'workspace',

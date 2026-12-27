@@ -12,9 +12,12 @@ Compatible with **Node 14+** (zero external dependencies; uses `fetch` on Node 1
 
 ---
 
-## Auth (`login`, `claim`, `whoami`, `token`)
+## Auth (`connect`, `login`, `claim`, `whoami`, `token`)
 
 ```bash
+# 0. Idempotent one-step connect (returns summary if already signed in; starts Device Flow otherwise)
+node scripts/atomhouse.mjs connect --base-url https://atomhouse.cn
+
 # 1. Start non-blocking Device Flow (prints user_code + verification_uri_complete immediately)
 node scripts/atomhouse.mjs login --base-url https://atomhouse.cn
 
@@ -23,11 +26,15 @@ node scripts/atomhouse.mjs login --base-url https://atomhouse.cn
 node scripts/atomhouse.mjs claim <USER-CODE>
 
 # 3. Verify active account (includes account.id & atom_id), workspaces, and server-supported tools
-# (`whoami` & `workspace info` auto-upgrade the skill if the server has a newer version; pass --no-upgrade or ATOMHOUSE_NO_AUTO_UPGRADE=1 to skip)
+# (`connect`, `whoami` & `workspace info` default to compact summary; pass --full to expand apps/tables)
+# (auto-upgrade checks skill_version; pass --no-upgrade or ATOMHOUSE_NO_AUTO_UPGRADE=1 to skip)
 node scripts/atomhouse.mjs whoami
+node scripts/atomhouse.mjs whoami --full
+node scripts/atomhouse.mjs doctor --base-url https://atomhouse.cn
 node scripts/atomhouse.mjs capabilities
 node scripts/atomhouse.mjs upgrade --check   # check only
 node scripts/atomhouse.mjs upgrade           # download & apply update from server
+node scripts/atomhouse.mjs logout            # revoke current session and clear local token
 
 # 4. Manage credentials (multi-account via --account <name>)
 echo "$TOKEN" | node scripts/atomhouse.mjs token set --account work --base-url https://atomhouse.cloud
@@ -40,9 +47,10 @@ node scripts/atomhouse.mjs token clear --account work
 ## `workspace`
 
 ```bash
-# List account, capabilities, apps, and tables in default (or -w) workspace
+# Show compact account & workspace summary (default); pass --full or -a <app> to expand apps and tables
 node scripts/atomhouse.mjs workspace info
 node scripts/atomhouse.mjs workspace info -w my-team
+node scripts/atomhouse.mjs workspace info --full -w my-team
 
 # Read-only SQL across all apps in the workspace (owner/admin only)
 node scripts/atomhouse.mjs workspace query "SELECT count(*) FROM app_crm.leads"
@@ -151,6 +159,7 @@ node scripts/atomhouse.mjs object delete exports/summary.txt -a feedback
 node scripts/atomhouse.mjs site publish -a feedback --slug portal --title "Feedback Portal" --index-file index.html
 node scripts/atomhouse.mjs site upload index.html --file ./dist/index.html -a feedback
 node scripts/atomhouse.mjs site upload assets/logo.png --file ./dist/logo.png -a feedback --release draft
+node scripts/atomhouse.mjs site upload --dir ./dist -a feedback            # batch upload directory (5-way parallel, skips dotfiles & node_modules)
 node scripts/atomhouse.mjs site download index.html -a feedback --out ./downloaded-index.html
 node scripts/atomhouse.mjs site download --all -a feedback --out ./site-backup
 node scripts/atomhouse.mjs site status -a feedback

@@ -11,9 +11,13 @@ or `curl --ssl-no-revoke` (Schannel only). Never use `-k`.
 | Agent | Skill directory (`<skill-dir>`) | Notes |
 |---|---|---|
 | Claude Code | `~/.claude/skills/atomhouse` | Project scope: `./.claude/skills/atomhouse` |
-| Antigravity | `~/.gemini/config/skills/atomhouse` | If using a separate skill registry, register/refresh it after installing or upgrading |
-| Codex / Cursor | `~/.agents/skills/atomhouse` | Project scope: `./.agents/skills/atomhouse` |
+| Antigravity | `~/.gemini/config/skills/atomhouse` | Project scope: `./.agents/skills/atomhouse`; if using a separate skill registry, refresh it after installing or upgrading |
+| Codex | `~/.codex/skills/atomhouse` | Project scope: `./.agents/skills/atomhouse` |
+| Cursor | `~/.cursor/skills/atomhouse` | Project scope: `./.agents/skills/atomhouse` |
+| WorkBuddy | `~/.workbuddy/skills/atomhouse` | If `atomhouse__*` (e.g. SkillHub) already exists, overwrite in place or remove the old copy first |
 | Other agents | `<skills-dir>/atomhouse` | Unzip so `SKILL.md` sits directly under `atomhouse/` |
+
+> **Avoid duplicate installs:** run `ls "<skills-dir>"` before unzipping. If `atomhouse` or `atomhouse__*` already exists, remove the old copy or update it in place with `upgrade` — do not keep two folders with `name: atomhouse`.
 
 **No Node required (download & unzip):**
 
@@ -26,7 +30,7 @@ unzip -oq /tmp/atomhouse-skill.zip -d "<skills-dir>"
 **Shortcut (if Node 18+ is available):**
 
 ```bash
-npx -y atomhouse-skill add --target <claude|antigravity|codex|cursor> --base-url https://atomhouse.cn --connect
+npx -y atomhouse-skill add --target <claude|antigravity|codex|cursor|workbuddy> --base-url https://atomhouse.cn --connect
 ```
 
 ## 1. First-Time Connect (1 Command)

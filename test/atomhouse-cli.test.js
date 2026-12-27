@@ -416,7 +416,7 @@ test('login prints code & link immediately and claim <code> saves token', async 
     const codePending = await runCli(['claim', 'vxmn-vlmm', '--account', 'work'], { ...capPending, fetch: mockFetch })
     assert.equal(codePending, 2)
     assert.equal(lastTokenBody.user_code, 'VXMN-VLMM')
-    assert.equal(lastTokenBody.wait_seconds, 0)
+    assert.equal(lastTokenBody.wait_seconds, 3)
 
     approved = true
     const capDone = makeCapture()
@@ -1317,10 +1317,151 @@ test('site upload --dir uploads nested files and skips dotfiles and node_modules
     assert.equal(code, 0)
     const result = JSON.parse(cap.out)
     assert.equal(result.uploaded, 2)
-    assert.deepEqual(uploads.map((u) => u.path), ['assets/app.js', 'index.html'])
+    assert.deepEqual(result.files.map((f) => f.path), ['assets/app.js', 'index.html'])
+    assert.deepEqual(uploads.map((u) => u.path).sort(), ['assets/app.js', 'index.html'])
   } finally {
     if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
     else process.env.ATOMHOUSE_TOKEN = prevTok
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('upgrade stages atomically, cleans stale reference docs, and syncs host meta versions', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ah-upg-meta-'))
+  try {
+    await mkdir(path.join(dir, 'reference'), { recursive: true })
+    await mkdir(path.join(dir, 'scripts'), { recursive: true })
+    await writeFile(path.join(dir, 'SKILL.md'), '---\nname: atomhouse\nversion: 0.7.16\n---\nold')
+    await writeFile(path.join(dir, 'scripts', 'atomhouse.mjs'), '// old')
+    await writeFile(path.join(dir, 'reference', 'obsolete.md'), 'bye')
+    await writeFile(path.join(dir, 'reference', 'keep.md'), 'old keep')
+    await writeFile(path.join(dir, '_meta.json'), JSON.stringify({ slug: 'atomhouse', version: '0.7.16', owner: 'local' }))
+    await writeFile(path.join(dir, '_skillhub_meta.json'), JSON.stringify({ id: 'ah', version: '0.7.16' }))
+
+    const zipBytes = zipSync({
+      'atomhouse/SKILL.md': Buffer.from('---\nname: atomhouse\nversion: 0.7.19\n---\nnew'),
+      'atomhouse/scripts/atomhouse.mjs': Buffer.from('// new'),
+      'atomhouse/reference/keep.md': Buffer.from('new keep'),
+    })
+    const mockFetch = async (url) => {
+      if (url.endsWith('/api/v1/skill.md')) {
+        return new Response('---\nname: atomhouse\nversion: 0.7.19\n---\nnew', { status: 200 })
+      }
+      if (url.endsWith('/api/v1/skill.zip')) {
+        return new Response(zipBytes, { status: 200, headers: { 'content-type': 'application/zip' } })
+      }
+      throw new Error(`unexpected URL: ${url}`)
+    }
+
+    const cap = makeCapture()
+    const code = await runCli(['upgrade', '--base-url', 'https://atomhouse.cn'], { ...cap, skillDir: dir, fetch: mockFetch })
+    assert.equal(code, 0)
+    const out = JSON.parse(cap.out)
+    assert.equal(out.upgraded, true)
+    assert.equal(out.to, '0.7.19')
+    assert.deepEqual(out.removed, ['reference/obsolete.md'])
+    assert.deepEqual(out.synced_meta.sort(), ['_meta.json', '_skillhub_meta.json'])
+
+    const meta1 = JSON.parse(await readFile(path.join(dir, '_meta.json'), 'utf8'))
+    assert.equal(meta1.version, '0.7.19')
+    assert.equal(meta1.owner, 'local')
+    const meta2 = JSON.parse(await readFile(path.join(dir, '_skillhub_meta.json'), 'utf8'))
+    assert.equal(meta2.version, '0.7.19')
+    await assert.rejects(() => stat(path.join(dir, 'reference', 'obsolete.md')))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('doctor reports health/auth without token leak and logout revokes & clears token', async () => {
+  const cfgDir = await mkdtemp(path.join(tmpdir(), 'ah-doc-'))
+  const skillDir = await mkdtemp(path.join(tmpdir(), 'ah-doc-skill-'))
+  const prevCfg = process.env.ATOMHOUSE_CONFIG_DIR
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_CONFIG_DIR = cfgDir
+  delete process.env.ATOMHOUSE_TOKEN
+  let logoutCalled = false
+  const mockFetch = async (url, init = {}) => {
+    if (url.endsWith('/healthz')) return new Response('ok', { status: 200 })
+    if (url.endsWith('/api/v1/auth/me')) {
+      return new Response(JSON.stringify({ user: { id: 'u1', atom_id: 'alice01', email: 'alice@example.com' } }), { status: 200 })
+    }
+    if (url.endsWith('/api/v1/auth/logout') && init.method === 'POST') {
+      logoutCalled = true
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    }
+    throw new Error(`unexpected URL: ${url}`)
+  }
+  try {
+    await writeFile(path.join(skillDir, 'SKILL.md'), '---\nname: atomhouse\nversion: 0.7.19\n---\n')
+    const stdin = new PassThrough()
+    stdin.end('atomhouse_sess_secret123\n')
+    await runCli(['token', 'set', '--base-url', 'https://atomhouse.cn'], { ...makeCapture(), stdin, skillDir, fetch: mockFetch })
+
+    const docCap = makeCapture()
+    const docCode = await runCli(['doctor', '--base-url', 'https://atomhouse.cn'], { ...docCap, skillDir, fetch: mockFetch })
+    assert.equal(docCode, 0)
+    assert.ok(!docCap.out.includes('atomhouse_sess_secret123'))
+    const doc = JSON.parse(docCap.out)
+    assert.equal(doc.ok, true)
+    assert.equal(doc.health_ok, true)
+    assert.equal(doc.auth_ok, true)
+    assert.equal(doc.origin_match, true)
+    assert.equal(doc.skill_version, '0.7.19')
+
+    const outCap = makeCapture()
+    const outCode = await runCli(['logout', '--base-url', 'https://atomhouse.cn'], { ...outCap, skillDir, fetch: mockFetch })
+    assert.equal(outCode, 0)
+    assert.equal(logoutCalled, true)
+
+    const docAfter = makeCapture()
+    assert.equal(await runCli(['doctor', '--base-url', 'https://atomhouse.cn'], { ...docAfter, skillDir, fetch: mockFetch }), 1)
+    assert.equal(JSON.parse(docAfter.out).token_present, false)
+  } finally {
+    if (prevCfg === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
+    else process.env.ATOMHOUSE_CONFIG_DIR = prevCfg
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(cfgDir, { recursive: true, force: true })
+    await rm(skillDir, { recursive: true, force: true })
+  }
+})
+
+test('login includes ~10 minute expiry hint and claim defaults to wait_seconds: 3', async () => {
+  const cfgDir = await mkdtemp(path.join(tmpdir(), 'ah-auth-hint-'))
+  const prevCfg = process.env.ATOMHOUSE_CONFIG_DIR
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_CONFIG_DIR = cfgDir
+  delete process.env.ATOMHOUSE_TOKEN
+  let claimPayload = null
+  const mockFetch = async (url, init = {}) => {
+    if (url.endsWith('/api/v1/auth/device')) {
+      return new Response(JSON.stringify({
+        device_code: 'atomhouse_dev_x',
+        user_code: 'WXYZ-9876',
+        verification_uri_complete: 'https://atomhouse.cn/app#/device#code=WXYZ-9876',
+      }), { status: 200 })
+    }
+    if (url.endsWith('/api/v1/auth/device/token')) {
+      claimPayload = JSON.parse(init.body)
+      return new Response(JSON.stringify({ status: 'pending' }), { status: 200 })
+    }
+    throw new Error(`unexpected URL: ${url}`)
+  }
+  try {
+    const loginCap = makeCapture()
+    assert.equal(await runCli(['login', '--base-url', 'https://atomhouse.cn'], { ...loginCap, fetch: mockFetch }), 0)
+    assert.ok(loginCap.out.includes('10 分钟'))
+
+    const claimCap = makeCapture()
+    assert.equal(await runCli(['claim', 'WXYZ-9876', '--base-url', 'https://atomhouse.cn'], { ...claimCap, fetch: mockFetch }), 2)
+    assert.equal(claimPayload.wait_seconds, 3)
+    assert.equal(claimPayload.user_code, 'WXYZ-9876')
+  } finally {
+    if (prevCfg === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
+    else process.env.ATOMHOUSE_CONFIG_DIR = prevCfg
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(cfgDir, { recursive: true, force: true })
   }
 })

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmod, mkdir, readdir, readFile, rename, unlink, writeFile } from 'fs/promises'
+import { chmod, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'fs/promises'
 import { existsSync, realpathSync } from 'fs'
 import * as http from 'http'
 import * as https from 'https'
@@ -18,6 +18,8 @@ Auth:
   node scripts/atomhouse.mjs login        [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs claim        <code> [--wait] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs whoami       [--full] [--no-upgrade] [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs doctor       [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs logout       [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs upgrade      [--check] [--force] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs capabilities [--json] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs token        <set|path|clear> [--account NAME]
@@ -1484,6 +1486,30 @@ export function parseZipEntries(buf) {
   return entries
 }
 
+async function syncHostMetaVersions(resolvedBase, version) {
+  if (!version) return []
+  const synced = []
+  for (const name of ['_meta.json', '_skillhub_meta.json']) {
+    const file = path.join(resolvedBase, name)
+    try {
+      const raw = await readFile(file, 'utf8')
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        if (parsed.version !== version) {
+          parsed.version = version
+          const tmp = `${file}.meta-tmp-${process.pid}`
+          await writeFile(tmp, JSON.stringify(parsed, null, 2) + '\n', { mode: 0o644 })
+          await rename(tmp, file)
+          synced.push(name)
+        }
+      }
+    } catch {
+      // Host metadata file absent or unreadable — ignore.
+    }
+  }
+  return synced
+}
+
 async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false }) {
   if (!force && isDevSourceCheckout(targetDir)) {
     return { ok: true, upgraded: false, skipped: 'dev_checkout' }
@@ -1502,22 +1528,54 @@ async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false 
   }
   const to = parseSkillVersion(byPath.get('SKILL.md').toString('utf8'))
   const resolvedBase = path.resolve(targetDir)
-  for (const { relPath, data } of entries) {
-    const dest = path.resolve(resolvedBase, relPath)
-    if (!dest.startsWith(resolvedBase + path.sep)) {
-      throw new Error(`unsafe zip entry path: ${relPath}`)
+  const stageDir = path.join(resolvedBase, `.upgrade-stage-${process.pid}`)
+  const removed = []
+  try {
+    // 1. Write & verify everything inside a staging dir before touching live files.
+    await rm(stageDir, { recursive: true, force: true })
+    await mkdir(stageDir, { recursive: true })
+    for (const { relPath, data } of entries) {
+      const dest = path.resolve(resolvedBase, relPath)
+      if (!dest.startsWith(resolvedBase + path.sep)) {
+        throw new Error(`unsafe zip entry path: ${relPath}`)
+      }
+      const staged = path.resolve(stageDir, relPath)
+      if (!staged.startsWith(stageDir + path.sep)) {
+        throw new Error(`unsafe zip entry path: ${relPath}`)
+      }
+      await mkdir(path.dirname(staged), { recursive: true })
+      await writeFile(staged, data, { mode: relPath.endsWith('.mjs') ? 0o755 : 0o644 })
     }
-    await mkdir(path.dirname(dest), { recursive: true })
-    const tmp = `${dest}.upgrade-tmp-${process.pid}`
-    await writeFile(tmp, data, { mode: relPath.endsWith('.mjs') ? 0o755 : 0o644 })
-    await rename(tmp, dest)
+    // 2. Move staged files into place.
+    for (const { relPath } of entries) {
+      const staged = path.resolve(stageDir, relPath)
+      const dest = path.resolve(resolvedBase, relPath)
+      await mkdir(path.dirname(dest), { recursive: true })
+      await rename(staged, dest)
+    }
+    // 3. Remove obsolete docs under reference/ while keeping host metadata (_meta.json, dotfiles, etc.).
+    const refDir = path.join(resolvedBase, 'reference')
+    const refEntries = await readdir(refDir, { withFileTypes: true }).catch(() => [])
+    for (const entry of refEntries) {
+      if (!entry.isFile() || entry.name.startsWith('.') || entry.name.startsWith('_')) continue
+      const rel = `reference/${entry.name}`
+      if (!byPath.has(rel)) {
+        await unlink(path.join(refDir, entry.name)).catch(() => {})
+        removed.push(rel)
+      }
+    }
+  } finally {
+    await rm(stageDir, { recursive: true, force: true }).catch(() => {})
   }
+  const syncedMeta = await syncHostMetaVersions(resolvedBase, to)
   return {
     ok: true,
     upgraded: true,
     from: from || null,
     to: to || null,
     files: entries.length,
+    ...(removed.length > 0 ? { removed } : {}),
+    ...(syncedMeta.length > 0 ? { synced_meta: syncedMeta } : {}),
     dir: targetDir,
     note: 'If your agent runtime manages a separate skill registry (e.g. Antigravity save_skill), refresh the managed copy from this directory.',
   }
@@ -1554,8 +1612,8 @@ async function startDeviceLogin({ fetchImpl, baseUrl, targetOrigin, savedOrigin,
   if (!url || !start.user_code) throw new Error('missing approval link or user code')
   const english = /(^|\.)atomhouse\.cloud$/i.test(new URL(baseUrl).hostname)
   const message = english
-    ? `[Open AtomHouse authorization](${url})\n\nCheck code ${start.user_code}, click Approve, then reply “Approved” here.`
-    : `[点击这里打开 AtomHouse 授权](${url})\n\n核对授权码 ${start.user_code}，点击「同意授权」后，回到这里回复「已授权」。`
+    ? `[Open AtomHouse authorization](${url})\n\nCheck code ${start.user_code} (valid for ~10 minutes), click Approve, then reply “Approved” here.`
+    : `[点击这里打开 AtomHouse 授权](${url})\n\n核对授权码 ${start.user_code}（约 10 分钟内有效），点击「同意授权」后，回到这里回复「已授权」。`
   out(message)
   out('')
   out('Agent: send the message above as your visible final chat reply NOW. End this turn. Do not poll or start another login.')
@@ -2045,9 +2103,10 @@ export async function runCli(
     if (!rawCode) {
       throw new Error(`usage: node ${selfScriptArg()} claim <code> [--wait] [--base-url URL] [--account NAME]`)
     }
+    const defaultWait = opts.wait ? 0 : 3
     const payload = rawCode.startsWith('atomhouse_dev_')
-      ? { device_code: rawCode, wait_seconds: 0 }
-      : { user_code: rawCode.toUpperCase(), wait_seconds: 0 }
+      ? { device_code: rawCode, wait_seconds: defaultWait }
+      : { user_code: rawCode.toUpperCase(), wait_seconds: defaultWait }
     const deadline = Date.now() + maxWaitMs
     while (true) {
       const poll = await fetchJson(fetchImpl, `${baseUrl}/api/v1/auth/device/token`, {
@@ -2119,6 +2178,67 @@ export async function runCli(
     return 0
   }
 
+  if (cmd === 'logout') {
+    const existingToken = await readToken({ account })
+    if (existingToken && (!savedOrigin || savedOrigin === targetOrigin)) {
+      await doHttp(fetchImpl, `${baseUrl}/api/v1/auth/logout`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${existingToken}` },
+      }, 15_000).catch(() => {})
+    }
+    await removeToken({ account })
+    out(JSON.stringify({ ok: true, account, base_url: baseUrl, logged_out: true }, null, 2))
+    return 0
+  }
+
+  if (cmd === 'doctor') {
+    const installedVersion = await readInstalledVersion(targetSkillDir)
+    const tokenFromEnv = Boolean(process.env.ATOMHOUSE_TOKEN)
+    const existingToken = await readToken({ account })
+    const originMatch = tokenFromEnv || !savedOrigin || savedOrigin === targetOrigin
+    let healthOk = false
+    try {
+      const h = await doHttp(fetchImpl, `${baseUrl}/healthz`, { method: 'GET' }, 15_000)
+      healthOk = Boolean(h.ok)
+    } catch {
+      healthOk = false
+    }
+    let authOk = false
+    let user = null
+    if (existingToken && originMatch) {
+      try {
+        const meRes = await doHttp(fetchImpl, `${baseUrl}/api/v1/auth/me`, {
+          method: 'GET',
+          headers: { authorization: `Bearer ${existingToken}` },
+        }, 15_000)
+        if (meRes.ok) {
+          const parsed = JSON.parse(await meRes.text())
+          authOk = true
+          user = parsed?.user ? { id: parsed.user.id, atom_id: parsed.user.atom_id, email: parsed.user.email } : null
+        }
+      } catch {
+        authOk = false
+      }
+    }
+    const ok = Boolean(healthOk && originMatch && authOk)
+    out(JSON.stringify({
+      ok,
+      node_version: process.versions?.node || null,
+      skill_version: installedVersion || null,
+      skill_dir: targetSkillDir,
+      base_url: baseUrl,
+      account,
+      token_present: Boolean(existingToken),
+      token_source: tokenFromEnv ? 'env' : existingToken ? 'file' : 'none',
+      saved_origin: savedOrigin || null,
+      origin_match: originMatch,
+      health_ok: healthOk,
+      auth_ok: authOk,
+      ...(user ? { user } : {}),
+    }, null, 2))
+    return ok ? 0 : 1
+  }
+
   if (!process.env.ATOMHOUSE_TOKEN && savedOrigin && savedOrigin !== targetOrigin) {
     throw new Error(
       `stored token for account "${account}" is bound to ${savedOrigin}, not ${targetOrigin}. Run \`node ${selfScriptArg()} login --base-url ${baseUrl}\` to switch to ${targetOrigin} and re-authorize.`,
@@ -2152,23 +2272,31 @@ export async function runCli(
       throw new Error(`no files found in directory "${srcDir}"`)
     }
     files.sort((a, b) => a.rel.localeCompare(b.rel))
-    const uploaded = []
+    const CONCURRENCY = Math.min(5, files.length)
+    const uploaded = new Array(files.length)
     let totalBytes = 0
-    for (const f of files) {
-      const contentArgs = await readFileContent(f.full, opts.encoding)
-      const bytes = contentArgs.encoding === 'base64'
-        ? Buffer.from(contentArgs.content, 'base64').byteLength
-        : Buffer.byteLength(contentArgs.content, 'utf8')
-      await mcpCall(fetchImpl, baseUrl, token, 'upload_site_file', {
-        app,
-        ...(opts.site ? { site: opts.site } : {}),
-        path: f.rel,
-        ...contentArgs,
-        ...(opts.release ? { release: opts.release } : {}),
-      })
-      totalBytes += bytes
-      uploaded.push({ path: f.rel, bytes })
+    let cursor = 0
+    const worker = async () => {
+      while (true) {
+        const idx = cursor++
+        if (idx >= files.length) return
+        const f = files[idx]
+        const contentArgs = await readFileContent(f.full, opts.encoding)
+        const bytes = contentArgs.encoding === 'base64'
+          ? Buffer.from(contentArgs.content, 'base64').byteLength
+          : Buffer.byteLength(contentArgs.content, 'utf8')
+        await mcpCall(fetchImpl, baseUrl, token, 'upload_site_file', {
+          app,
+          ...(opts.site ? { site: opts.site } : {}),
+          path: f.rel,
+          ...contentArgs,
+          ...(opts.release ? { release: opts.release } : {}),
+        })
+        totalBytes += bytes
+        uploaded[idx] = { path: f.rel, bytes }
+      }
     }
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
     out(JSON.stringify({
       app,
       ...(opts.site ? { site: opts.site } : {}),
