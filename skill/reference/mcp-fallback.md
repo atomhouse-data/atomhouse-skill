@@ -2,61 +2,79 @@
 
 Use this document **only** if `node` is missing or older than Node 14. Otherwise, use `node <skill-dir>/scripts/atomhouse.mjs` as described in [SKILL.md](../SKILL.md).
 
-## 1. Credential & Device Flow (`curl`)
+## 1. Preferred: Native Remote MCP
+
+If your agent client supports Remote MCP over HTTP/SSE, connect directly to:
+
+- **Endpoint**: `https://atomhouse.cn/api/v1/mcp`
+- **Header**: `Authorization: Bearer <ATOMHOUSE_TOKEN>`
+
+```json
+{
+  "mcpServers": {
+    "atomhouse": {
+      "url": "https://atomhouse.cn/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer ${ATOMHOUSE_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Obtain `<ATOMHOUSE_TOKEN>` using the device flow below (or copy an existing session/PAT token into the client's secret store). Call `tools/list` to discover the exact tools supported by the server instance.
+
+## 2. Credential & Device Flow (`curl`)
 
 > **Windows note:** if `curl.exe` fails with `CRYPT_E_REVOCATION_OFFLINE`, retry with `curl --ssl-no-revoke` (Windows Schannel only; never pass `-k`).
 
-Every call needs `Authorization: Bearer <token>`. Probe what you already have first:
+Probe what you already have first:
 
 ```bash
 curl -s https://atomhouse.cn/api/v1/auth/me -H "Authorization: Bearer $ATOMHOUSE_TOKEN"
-# 200 -> confirm user.email with the person
+# 200 -> returns user + workspaces summary; confirm user.email with the person
 # 401 -> run the device flow below
 ```
 
 Storage: prefer the OS keychain or agent vault; otherwise store in `~/.atomhouse_cfg/credentials/<account>.token` (`chmod 600`), never inside the skill directory or repo.
 
 ```bash
-# 1. Request a device code (never run open_command silently)
+# 1. Request an authorization link (single call, never open silently)
 curl -s -X POST https://atomhouse.cn/api/v1/auth/device \
   -H 'content-type: application/json' \
   -d '{"client_name":"atomhouse-agent"}'
+```
 
-# 2. Show verification_uri_complete on its own line as a bare link, plus user_code.
+2. Send `show_this_to_the_person` in the user's language as the final visible chat
+reply. On older servers use `[点击这里打开 AtomHouse 授权](VERIFICATION_URI_COMPLETE)`
+with the complete URL and public `user_code`. Ask for “已授权” / “Approved”.
+Do **not** echo or log `device_code`. End this turn without polling or opening the link.
+3. Only after the user replies, exchange once using the **public `user_code`** (from the same IP). If pending, reshow the same link and stop. Save the token privately without displaying it.
 
-# 3. Poll until approved
+```bash
 curl -s -X POST https://atomhouse.cn/api/v1/auth/device/token \
   -H 'content-type: application/json' \
-  -d '{"device_code":"<device_code>","wait_seconds":25}'
+  -d '{"user_code":"<USER-CODE>","wait_seconds":0}'
 ```
+
+The approved response returns `access_token`, `user` (including `atom_id`), and `workspaces` summary (`slug`, `name`, `role`, `app_count`).
 
 To end a session, call `POST /api/v1/auth/logout` with the bearer token and delete the token file.
 
-## 2. Calling `/api/v1/mcp` Directly
+## 3. Calling `/api/v1/mcp` via `curl` (Fallback)
+
+Use `tools/list` dynamically instead of relying on a hardcoded tool list (servers may enable different optional capabilities):
 
 ```bash
-# List tools & schemas
+# Discover available tools & schemas
 curl -s -X POST https://atomhouse.cn/api/v1/mcp \
   -H "Authorization: Bearer $ATOMHOUSE_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 
-# Invoke a tool (example: bootstrap)
+# Invoke a tool (example: bootstrap in default summary mode; pass detail:"full" to expand apps/tables)
 curl -s -X POST https://atomhouse.cn/api/v1/mcp \
   -H "Authorization: Bearer $ATOMHOUSE_TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bootstrap","arguments":{"skill_version":"0.7.3"}}}'
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bootstrap","arguments":{"detail":"summary"}}}'
 ```
-
-If an MCP client is natively connected to `https://atomhouse.cn/api/v1/mcp` with `Authorization: Bearer <token>`, call the same tool names directly.
-
-## 3. MCP Tool Index
-
-- **Account & Workspace**: `bootstrap`, `query_workspace`, `test_account`, `return_test_account`
-- **Apps & Roles**: `create_app`, `update_app`, `request_app_access`, `list_access_requests`, `review_access_request`, `set_app_role`, `assign_app_role`, `list_app_roles`
-- **Data & Models**: `list_tables`, `describe_table`, `create_table`, `drop_table`, `read_rows`, `insert_rows`, `update_rows`, `delete_rows`, `query`, `create_model`, `list_models`
-- **Objects**: `put_object`, `get_object`, `list_objects`, `delete_object`
-- **Sites & Domains**: `publish_site`, `upload_site_file`, `site_status`, `unpublish_site`, `set_site_connect_origins`, `list_site_connections`, `set_site_connection`, `delete_site_connection`, `list_site_domains`, `add_site_domain`, `verify_site_domain`, `delete_site_domain`
-- **Showcases**: `list_showcases`, `get_showcase`, `upsert_showcase`, `delete_showcase`, `upload_showcase_media`, `delete_showcase_media`
-- **Functions & Releases**: `deploy_function`, `test_function`, `call_function`, `list_functions`, `set_function_tool`, `create_trigger`, `list_triggers`, `delete_trigger`, `list_releases`, `create_release`, `promote_release`, `discard_release`
-- **AI Config**: `get_app_ai_config`, `set_app_ai_config`

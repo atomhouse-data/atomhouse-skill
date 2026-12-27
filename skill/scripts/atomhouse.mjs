@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'fs/promises'
+import { chmod, mkdir, readdir, readFile, rename, unlink, writeFile } from 'fs/promises'
 import { existsSync, realpathSync } from 'fs'
 import * as http from 'http'
 import * as https from 'https'
@@ -14,9 +14,10 @@ const DEFAULT_BASE_URL = 'https://atomhouse.cn'
 const HELP = `atomhouse — AtomHouse CLI
 
 Auth:
+  node scripts/atomhouse.mjs connect      [--base-url URL] [--account NAME] [--no-upgrade]
   node scripts/atomhouse.mjs login        [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs claim        <code> [--wait] [--base-url URL] [--account NAME]
-  node scripts/atomhouse.mjs whoami       [--no-upgrade] [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs whoami       [--full] [--no-upgrade] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs upgrade      [--check] [--force] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs capabilities [--json] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs token        <set|path|clear> [--account NAME]
@@ -45,7 +46,7 @@ Common flags: -w/--workspace SLUG, -a/--app SLUG, -s/--site SLUG, --json JSON, -
 
 const RESOURCE_HELP = {
   workspace: `workspace — Workspace commands
-  workspace info                                   Show user, capabilities, apps, and tables
+  workspace info [-w WS] [--app APP] [--full]      Show account & workspace summary (--full expands apps/tables)
   workspace query <sql> [-w WS]                    Read-only SQL across all apps in workspace
   workspace test-account <borrow|return> [-w WS]   Borrow or return the workspace test account
   workspace member add    <--user-id ID|--atom-id ID|--email E> [--role member|admin] [-w WS]
@@ -87,6 +88,7 @@ const RESOURCE_HELP = {
   site publish -a <app> [--slug S] [--title T] [--index-file index.html]
   site unpublish -a <app> [-s SITE]
   site upload <remote-path> -a <app> [-s SITE] <--file PATH | --content TEXT> [--encoding E] [--release R]
+  site upload --dir <dir> -a <app> [-s SITE] [--encoding E] [--release R]
   site download <remote-path> -a <app> [-s SITE] [--release R] [--encoding utf8|base64] [--out PATH]
   site download --all -a <app> [-s SITE] [--release R] --out <dir>
   site origins set <origin1,origin2> -a <app> [-s SITE]
@@ -354,7 +356,7 @@ function parseFlags(argv) {
     '--provider': 'provider', '--model': 'model',
     '--kind': 'kind', '--at': 'at', '--table': 'table', '--events': 'events',
     '-f': 'file', '--file': 'file', '--data-file': 'dataFile', '--json': 'jsonFlag',
-    '--base-url': 'baseUrl', '--account': 'account', '--visibility': 'visibility',
+    '--base-url': 'baseUrl', '--account': 'account', '--visibility': 'visibility', '--dir': 'dir',
     '--tagline': 'tagline', '--description-file': 'descriptionFile', '--category': 'category',
     '--access-mode': 'accessMode', '--q': 'q', '--order': 'order', '--caption': 'caption',
     '--summary': 'summary', '--content-file': 'contentFile', '--cover': 'cover', '--id': 'id',
@@ -389,6 +391,7 @@ function parseFlags(argv) {
     else if (a === '--all') opts.all = true
     else if (a === '--check') opts.check = true
     else if (a === '--force') opts.force = true
+    else if (a === '--full') opts.full = true
     else if (a === '--no-upgrade') opts.noUpgrade = true
     else if (a === '--count') opts.count = true
     else if (a === '--mine') opts.mine = true
@@ -648,12 +651,24 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
   const merge = (obj) => withScope({ ...(Array.isArray(extra) ? {} : extra), ...obj }, opts)
 
   if (cmd === 'whoami') {
-    return { tool: 'bootstrap', args: merge(skillVersion ? { skill_version: skillVersion } : {}) }
+    return {
+      tool: 'bootstrap',
+      args: merge({
+        detail: opts.full ? 'full' : 'summary',
+        ...(skillVersion ? { skill_version: skillVersion } : {}),
+      }),
+    }
   }
 
   if (cmd === 'workspace') {
     if (sub === 'info') {
-      return { tool: 'bootstrap', args: merge(skillVersion ? { skill_version: skillVersion } : {}) }
+      return {
+        tool: 'bootstrap',
+        args: merge({
+          detail: opts.full ? 'full' : 'summary',
+          ...(skillVersion ? { skill_version: skillVersion } : {}),
+        }),
+      }
     }
     if (sub === 'query') {
       return { tool: 'query_workspace', args: merge({ sql: requireVal(sub2 || opts.sql || extra.sql, '<sql>') }) }
@@ -1497,7 +1512,60 @@ async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false 
     await writeFile(tmp, data, { mode: relPath.endsWith('.mjs') ? 0o755 : 0o644 })
     await rename(tmp, dest)
   }
-  return { ok: true, upgraded: true, from: from || null, to: to || null, files: entries.length, dir: targetDir }
+  return {
+    ok: true,
+    upgraded: true,
+    from: from || null,
+    to: to || null,
+    files: entries.length,
+    dir: targetDir,
+    note: 'If your agent runtime manages a separate skill registry (e.g. Antigravity save_skill), refresh the managed copy from this directory.',
+  }
+}
+
+async function collectDirFiles(rootDir, currentDir = rootDir) {
+  const entries = await readdir(currentDir, { withFileTypes: true })
+  const out = []
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+    const full = path.join(currentDir, entry.name)
+    if (entry.isDirectory()) {
+      out.push(...await collectDirFiles(rootDir, full))
+    } else if (entry.isFile()) {
+      const rel = path.relative(rootDir, full).split(path.sep).join('/')
+      out.push({ full, rel })
+    }
+  }
+  return out
+}
+
+async function startDeviceLogin({ fetchImpl, baseUrl, targetOrigin, savedOrigin, account, allowInsecureHttp, out, err }) {
+  const start = await fetchJson(fetchImpl, `${baseUrl}/api/v1/auth/device`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client_name: 'atomhouse-cli' }),
+  })
+  if (savedOrigin && savedOrigin !== targetOrigin) {
+    await removeToken({ account })
+    err(`Switched account "${account}" from ${savedOrigin} to ${targetOrigin} (cleared previous token).`)
+  }
+  await writeAccountBaseUrl(account, baseUrl, allowInsecureHttp)
+  const url = start.verification_uri_complete || start.verification_uri
+  if (!url || !start.user_code) throw new Error('missing approval link or user code')
+  const english = /(^|\.)atomhouse\.cloud$/i.test(new URL(baseUrl).hostname)
+  const message = english
+    ? `[Open AtomHouse authorization](${url})\n\nCheck code ${start.user_code}, click Approve, then reply “Approved” here.`
+    : `[点击这里打开 AtomHouse 授权](${url})\n\n核对授权码 ${start.user_code}，点击「同意授权」后，回到这里回复「已授权」。`
+  out(message)
+  out('')
+  out('Agent: send the message above as your visible final chat reply NOW. End this turn. Do not poll or start another login.')
+  out(`Only after the user replies, run: node "${selfScriptArg()}" claim ${start.user_code}${account !== 'default' ? ' --account ' + account : ''}`)
+  return 0
+}
+
+function isAuthError(error) {
+  const msg = String(error?.message || '')
+  return /\(401\)|\b401\b|unauthorized|invalid token|expired session|session expired/i.test(msg)
 }
 
 function decodeStructuredBytes(result) {
@@ -1861,6 +1929,10 @@ export async function runCli(
 ) {
   const out = (s) => stdout.write(String(s) + '\n')
   const err = (s) => stderr.write(String(s) + '\n')
+  const nodeMajor = Number(String(process.versions?.node || '0').split('.')[0])
+  if (Number.isFinite(nodeMajor) && nodeMajor > 0 && nodeMajor < 14) {
+    throw new Error(`Node.js 14+ is required (found v${process.versions.node}). Use reference/mcp-fallback.md instead.`)
+  }
   const targetSkillDir = skillDirOverride ? path.resolve(skillDirOverride) : defaultSkillDir()
   const { positionals, opts } = parseFlags(argv)
   const cmd = positionals[0]
@@ -1913,20 +1985,59 @@ export async function runCli(
   }
 
   if (cmd === 'login') {
-    const start = await fetchJson(fetchImpl, `${baseUrl}/api/v1/auth/device`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ client_name: 'atomhouse-cli' }),
+    return startDeviceLogin({
+      fetchImpl,
+      baseUrl,
+      targetOrigin,
+      savedOrigin,
+      account,
+      allowInsecureHttp: opts.allowInsecureHttp,
+      out,
+      err,
     })
-    if (savedOrigin && savedOrigin !== targetOrigin) {
-      await removeToken({ account })
-      err(`Switched account "${account}" from ${savedOrigin} to ${targetOrigin} (cleared previous token).`)
+  }
+
+  if (cmd === 'connect') {
+    const existingToken = await readToken({ account })
+    const originMatches = Boolean(process.env.ATOMHOUSE_TOKEN) || !savedOrigin || savedOrigin === targetOrigin
+    if (existingToken && originMatches) {
+      const installedVersion = await readInstalledVersion(targetSkillDir)
+      try {
+        const result = await mcpCall(fetchImpl, baseUrl, existingToken, 'bootstrap', {
+          detail: opts.full ? 'full' : 'summary',
+          ...(installedVersion ? { skill_version: installedVersion } : {}),
+        })
+        if (result?.structuredContent?.skill_update && process.env.ATOMHOUSE_NO_AUTO_UPGRADE !== '1' && !opts.noUpgrade) {
+          const upd = result.structuredContent.skill_update
+          try {
+            const upg = await applySkillUpgrade({ fetchImpl, baseUrl, targetDir: targetSkillDir })
+            if (upg.upgraded) {
+              err(`Upgraded AtomHouse skill ${upg.from || '?'} -> ${upg.to || upd.latest || '?'} (${upg.files} files). ${upg.note}`)
+            } else if (upg.skipped === 'dev_checkout') {
+              err(`AtomHouse skill update available (${upd.installed} -> ${upd.latest}); skipped auto-upgrade in source checkout.`)
+            }
+          } catch (e) {
+            err(`Warning: auto-upgrade failed (${e?.message || e}); run \`node ${selfScriptArg()} upgrade\` to retry.`)
+          }
+        }
+        const payload = result?.structuredContent ?? { result: formatToolOutput(result) }
+        out(JSON.stringify({ status: 'connected', base_url: baseUrl, account, ...payload }, null, 2))
+        return 0
+      } catch (e) {
+        if (process.env.ATOMHOUSE_TOKEN || !isAuthError(e)) throw e
+        err(`Stored session for "${account}" is no longer valid; starting a new authorization link.`)
+      }
     }
-    await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp)
-    out(`Open this URL in your browser to authorize (${start.user_code}):`)
-    out(start.verification_uri_complete || start.verification_uri)
-    out(`After approving in your browser, run: node ${selfScriptArg()} claim ${start.user_code}`)
-    return 0
+    return startDeviceLogin({
+      fetchImpl,
+      baseUrl,
+      targetOrigin,
+      savedOrigin,
+      account,
+      allowInsecureHttp: opts.allowInsecureHttp,
+      out,
+      err,
+    })
   }
 
   if (cmd === 'claim') {
@@ -1946,12 +2057,12 @@ export async function runCli(
       })
       if (poll.status === 'pending' || poll.error === 'authorization_pending') {
         if (!opts.wait) {
-          out(`Authorization is still pending for ${rawCode}. Approve in your browser, then run \`claim ${rawCode}\` again.`)
+          out('Approval pending. Resend the same link and end this turn. Retry claim only after confirmation.')
           return 2
         }
         const remaining = deadline - Date.now()
         if (remaining <= 0) {
-          throw new Error('device authorization timed out after 10 minutes')
+          throw new Error('Local wait ended. Approval is still pending. Reuse the same link and claim once after confirmation.')
         }
         await sleep(Math.min(pollIntervalMs, remaining))
         continue
@@ -1961,7 +2072,19 @@ export async function runCli(
         const file = await saveToken(tokenVal, { account })
         await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp)
         const label = poll?.user?.email || poll?.user?.display_name || account
-        out(`Signed in as ${label} (saved to ${file})`)
+        const atomId = poll?.user?.atom_id ? ` (${poll.user.atom_id})` : ''
+        out(`Signed in as ${label}${atomId} (saved to ${file})`)
+        if (Array.isArray(poll.workspaces) && poll.workspaces.length > 0) {
+          const summary = poll.workspaces
+            .map((w) => {
+              const count = typeof w.app_count === 'number' ? `, ${w.app_count} ${w.app_count === 1 ? 'app' : 'apps'}` : ''
+              return `${w.slug} (${w.role || 'member'}${count})`
+            })
+            .join(', ')
+          out(`Workspaces: ${summary}`)
+        } else if (poll.workspace) {
+          out(`Default workspace: ${poll.workspace}`)
+        }
         return 0
       }
       throw new Error(`device authorization failed: ${poll.error || poll.status || JSON.stringify(poll)}`)
@@ -2021,6 +2144,42 @@ export async function runCli(
     return 0
   }
 
+  if (cmd === 'site' && positionals[1] === 'upload' && opts.dir) {
+    const app = requireVal(opts.app, '--app')
+    const srcDir = path.resolve(opts.dir)
+    const files = await collectDirFiles(srcDir)
+    if (files.length === 0) {
+      throw new Error(`no files found in directory "${srcDir}"`)
+    }
+    files.sort((a, b) => a.rel.localeCompare(b.rel))
+    const uploaded = []
+    let totalBytes = 0
+    for (const f of files) {
+      const contentArgs = await readFileContent(f.full, opts.encoding)
+      const bytes = contentArgs.encoding === 'base64'
+        ? Buffer.from(contentArgs.content, 'base64').byteLength
+        : Buffer.byteLength(contentArgs.content, 'utf8')
+      await mcpCall(fetchImpl, baseUrl, token, 'upload_site_file', {
+        app,
+        ...(opts.site ? { site: opts.site } : {}),
+        path: f.rel,
+        ...contentArgs,
+        ...(opts.release ? { release: opts.release } : {}),
+      })
+      totalBytes += bytes
+      uploaded.push({ path: f.rel, bytes })
+    }
+    out(JSON.stringify({
+      app,
+      ...(opts.site ? { site: opts.site } : {}),
+      dir: srcDir,
+      uploaded: uploaded.length,
+      total_bytes: totalBytes,
+      files: uploaded,
+    }, null, 2))
+    return 0
+  }
+
   if (cmd === 'site' && positionals[1] === 'download' && opts.all) {
     const app = requireVal(opts.app, '--app')
     const outDir = path.resolve(requireVal(opts.outFile, '--out <dir>'))
@@ -2074,7 +2233,7 @@ export async function runCli(
     try {
       const upg = await applySkillUpgrade({ fetchImpl, baseUrl, targetDir: targetSkillDir })
       if (upg.upgraded) {
-        err(`Upgraded AtomHouse skill ${upg.from || '?'} -> ${upg.to || upd.latest || '?'} (${upg.files} files)`)
+        err(`Upgraded AtomHouse skill ${upg.from || '?'} -> ${upg.to || upd.latest || '?'} (${upg.files} files). ${upg.note}`)
       } else if (upg.skipped === 'dev_checkout') {
         err(`AtomHouse skill update available (${upd.installed} -> ${upd.latest}); skipped auto-upgrade in source checkout.`)
       }

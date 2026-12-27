@@ -50,8 +50,16 @@ test('login prints the browser link, waits for approval, and stores the token', 
   const root = await mkdtemp(path.join(tmpdir(), 'atomhouse-login-'))
   try {
     const { port } = server.address()
-    const result = await run(
+    const first = await run(
       ['login', '--base-url', `http://127.0.0.1:${port}`, '--account', 'test'],
+      { ATOMHOUSE_CONFIG_DIR: root },
+    )
+    assert.equal(first.code, 0, first.stderr)
+    assert.match(first.stdout, /点击这里打开 AtomHouse 授权/)
+    assert.doesNotMatch(first.stdout, /dev-test/)
+    assert.equal(polls, 0)
+    const result = await run(
+      ['login', '--wait', '--base-url', `http://127.0.0.1:${port}`, '--account', 'test'],
       { ATOMHOUSE_CONFIG_DIR: root },
     )
     assert.equal(result.code, 0, result.stderr)

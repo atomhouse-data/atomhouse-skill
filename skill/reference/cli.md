@@ -18,8 +18,9 @@ Compatible with **Node 14+** (zero external dependencies; uses `fetch` on Node 1
 # 1. Start non-blocking Device Flow (prints user_code + verification_uri_complete immediately)
 node scripts/atomhouse.mjs login --base-url https://atomhouse.cn
 
-# 2. Claim token from the same IP (--wait polls every 6s for up to 10m)
-node scripts/atomhouse.mjs claim ZRCD-LHDN --wait
+# Send the visible approval message from INSTALL.md and END the chat turn.
+# 2. Only after the user replies, claim once from the same IP with the original code.
+node scripts/atomhouse.mjs claim <USER-CODE>
 
 # 3. Verify active account (includes account.id & atom_id), workspaces, and server-supported tools
 # (`whoami` & `workspace info` auto-upgrade the skill if the server has a newer version; pass --no-upgrade or ATOMHOUSE_NO_AUTO_UPGRADE=1 to skip)

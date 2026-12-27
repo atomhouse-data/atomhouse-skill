@@ -161,6 +161,11 @@ never prints the token.
 
 ## Authentication
 
+In a terminal, login waits for browser approval. With captured output it returns
+immediately so an agent can send the link in chat, end the turn and run
+`npx atomhouse-skill claim <USER-CODE>` after confirmation. Use `login --wait`
+only for a terminal workflow that streams output to the person approving.
+
 The skill explains the device-flow login. The token is a bearer credential;
 prefer the OS keychain, the agent runtime's secret store, or a password manager
 over a file in the home directory. The token is never part of this npm package.

@@ -404,7 +404,11 @@ test('login prints code & link immediately and claim <code> saves token', async 
       fetch: mockFetch,
     })
     assert.equal(codeStart, 0)
-    assert.ok(capStart.out.includes('VXMN-VLMM'))
+    assert.ok(capStart.out.startsWith('[点击这里打开 AtomHouse 授权](https://atomhouse.cn/app/#/device?code=VXMN-VLMM)'))
+    assert.ok(capStart.out.includes('已授权'))
+    assert.ok(capStart.out.includes('End this turn'))
+    assert.ok(!capStart.out.includes('dev_code_1'))
+    assert.equal(lastTokenBody, null)
     assert.ok(capStart.out.includes('https://atomhouse.cn/app/#/device?code=VXMN-VLMM'))
     assert.ok(capStart.out.includes('claim VXMN-VLMM'))
 
@@ -523,7 +527,7 @@ test('claim --wait polls until approved and times out cleanly', async () => {
           pollIntervalMs: 5,
           maxWaitMs: 15,
         }),
-      /timed out after 10 minutes/,
+      /Local wait ended.*still pending/,
     )
   } finally {
     if (prevDir === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
@@ -1163,4 +1167,160 @@ test('integration subcommands call REST endpoints, auto-resolve default workspac
   assert.equal(requests[14].url, `${base}/agents`)
   assert.equal(requests[14].body.name, 'Factory Edge')
   assert.equal(requests[15].url, `${base}/agents/ag1/revoke`)
+})
+
+test('connect returns summary when signed in, starts device flow when signed out or domain switches', async () => {
+  const cfgDir = await mkdtemp(path.join(tmpdir(), 'ah-connect-'))
+  const prevCfg = process.env.ATOMHOUSE_CONFIG_DIR
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_CONFIG_DIR = cfgDir
+  delete process.env.ATOMHOUSE_TOKEN
+
+  const calls = []
+  const mockFetch = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : null
+    calls.push({ url, method: init.method || 'GET', body, auth: init.headers?.authorization })
+    if (url.endsWith('/api/v1/auth/device')) {
+      return new Response(
+        JSON.stringify({
+          device_code: 'atomhouse_dev_secret',
+          user_code: 'ABCD-1234',
+          verification_uri_complete: `${new URL(url).origin}/app#/device#code=ABCD-1234`,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (url.endsWith('/api/v1/auth/device/token')) {
+      return new Response(
+        JSON.stringify({
+          status: 'approved',
+          access_token: 'atomhouse_sess_ok',
+          user: { id: 'u1', atom_id: 'alice01', email: 'alice@example.com' },
+          workspaces: [{ slug: 'main', name: 'Main', role: 'owner', app_count: 2 }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (url.endsWith('/api/v1/mcp')) {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            structuredContent: {
+              detail: body?.params?.arguments?.detail || 'summary',
+              account: { id: 'u1', atom_id: 'alice01', email: 'alice@example.com' },
+              workspaces: [{ slug: 'main', name: 'Main', role: 'owner', app_count: 2 }],
+              total_apps: 2,
+            },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    throw new Error(`unexpected URL: ${url}`)
+  }
+
+  try {
+    // 1. Signed out -> starts non-blocking device flow without exposing device_code
+    const cap1 = makeCapture()
+    assert.equal(await runCli(['connect', '--base-url', 'https://atomhouse.cn'], { ...cap1, fetch: mockFetch }), 0)
+    assert.ok(cap1.out.includes('ABCD-1234'))
+    assert.ok(!cap1.out.includes('atomhouse_dev_secret'))
+
+    // 2. Claim prints account, atom_id, and workspace summary
+    const capClaim = makeCapture()
+    assert.equal(await runCli(['claim', 'ABCD-1234', '--base-url', 'https://atomhouse.cn'], { ...capClaim, fetch: mockFetch }), 0)
+    assert.ok(capClaim.out.includes('alice@example.com (alice01)'))
+    assert.ok(capClaim.out.includes('Workspaces: main (owner, 2 apps)'))
+
+    // 3. Signed in -> returns compact connected summary
+    const cap2 = makeCapture()
+    assert.equal(await runCli(['connect', '--base-url', 'https://atomhouse.cn', '--no-upgrade'], { ...cap2, fetch: mockFetch }), 0)
+    const connected = JSON.parse(cap2.out)
+    assert.equal(connected.status, 'connected')
+    assert.equal(connected.detail, 'summary')
+    assert.equal(connected.total_apps, 2)
+
+    // 4. Domain switch -> clears old token and starts new device flow on new origin
+    const cap3 = makeCapture()
+    assert.equal(await runCli(['connect', '--base-url', 'https://atomhouse.cloud'], { ...cap3, fetch: mockFetch }), 0)
+    assert.ok(cap3.out.includes('https://atomhouse.cloud/app#/device#code=ABCD-1234'))
+    assert.ok(cap3.err.includes('cleared previous token'))
+  } finally {
+    if (prevCfg === undefined) delete process.env.ATOMHOUSE_CONFIG_DIR
+    else process.env.ATOMHOUSE_CONFIG_DIR = prevCfg
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(cfgDir, { recursive: true, force: true })
+  }
+})
+
+test('whoami and workspace info default to summary and support --full', async () => {
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'atomhouse_sess_test'
+  const seen = []
+  const mockFetch = async (url, init = {}) => {
+    const body = JSON.parse(init.body)
+    seen.push(body?.params?.arguments)
+    return new Response(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          structuredContent: { detail: body?.params?.arguments?.detail || 'summary', workspaces: [] },
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+  }
+  try {
+    await runCli(['whoami', '--no-upgrade'], { ...makeCapture(), fetch: mockFetch })
+    await runCli(['whoami', '--full', '--no-upgrade'], { ...makeCapture(), fetch: mockFetch })
+    await runCli(['workspace', 'info', '--no-upgrade'], { ...makeCapture(), fetch: mockFetch })
+    await runCli(['workspace', 'info', '--full', '--no-upgrade'], { ...makeCapture(), fetch: mockFetch })
+    assert.equal(seen[0].detail, 'summary')
+    assert.equal(seen[1].detail, 'full')
+    assert.equal(seen[2].detail, 'summary')
+    assert.equal(seen[3].detail, 'full')
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+  }
+})
+
+test('site upload --dir uploads nested files and skips dotfiles and node_modules', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ah-site-dir-'))
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'atomhouse_sess_test'
+  const uploads = []
+  const mockFetch = async (_url, init = {}) => {
+    const body = JSON.parse(init.body)
+    if (body?.params?.name === 'upload_site_file') {
+      uploads.push(body.params.arguments)
+    }
+    return new Response(
+      JSON.stringify({ jsonrpc: '2.0', id: 1, result: { structuredContent: { ok: true } } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+  }
+  try {
+    await mkdir(path.join(dir, 'assets'), { recursive: true })
+    await mkdir(path.join(dir, 'node_modules', 'pkg'), { recursive: true })
+    await writeFile(path.join(dir, 'index.html'), '<h1>Hi</h1>')
+    await writeFile(path.join(dir, 'assets', 'app.js'), 'console.log(1)')
+    await writeFile(path.join(dir, '.env'), 'SECRET=1')
+    await writeFile(path.join(dir, 'node_modules', 'pkg', 'index.js'), 'ignored')
+
+    const cap = makeCapture()
+    const code = await runCli(['site', 'upload', '--dir', dir, '-a', 'demo', '-s', 'web'], { ...cap, fetch: mockFetch })
+    assert.equal(code, 0)
+    const result = JSON.parse(cap.out)
+    assert.equal(result.uploaded, 2)
+    assert.deepEqual(uploads.map((u) => u.path), ['assets/app.js', 'index.html'])
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+    await rm(dir, { recursive: true, force: true })
+  }
 })

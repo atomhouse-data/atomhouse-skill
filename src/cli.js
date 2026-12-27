@@ -11,9 +11,11 @@ import { runCli as runBundledCli } from '../skill/scripts/atomhouse.mjs'
 const help = `atomhouse-skill — install the AtomHouse skill
 
 Usage:
-  npx atomhouse-skill add [options]
+  npx atomhouse-skill add [--connect] [options]
+  npx atomhouse-skill connect [options]
   npx atomhouse-skill doctor [options]
-  npx atomhouse-skill login [options]
+  npx atomhouse-skill login [--wait] [options]
+  npx atomhouse-skill claim <USER-CODE> [--account NAME]
   npx atomhouse-skill token set [--account NAME]
   npx atomhouse-skill token path [--account NAME]
   npx atomhouse-skill token clear [--account NAME]
@@ -25,6 +27,7 @@ Options:
   --project       Install into the project skills directory (./.claude/skills or ./.agents/skills)
   --dir PATH      Install into an explicit skills directory
   --base-url URL  Use another AtomHouse instance (e.g. https://atomhouse.cloud)
+  --connect       After \`add\`, immediately run \`connect\` (returns summary if signed in, or auth link)
   --force         Replace an existing skill directory
   --yes           Accepted for non-interactive scripts
   -h, --help      Show this help
@@ -84,6 +87,8 @@ export function parseArgs(argv) {
     else if (arg.startsWith('--dir=')) args.dir = arg.slice('--dir='.length)
     else if (arg === '--account') args.account = take()
     else if (arg.startsWith('--account=')) args.account = arg.slice('--account='.length)
+    else if (arg === '--wait' && args.command === 'login') args.wait = true
+    else if (arg === '--connect' && args.command === 'add') args.connect = true
     else if (arg === '--project') args.project = true
     else if (arg === '--force') args.force = true
     else if (arg === '--allow-insecure-http') args.allowInsecureHttp = true
@@ -215,7 +220,7 @@ async function login(args) {
   const deviceCode = started.device_code
   if (!deviceCode) throw new Error('the instance did not return a device code')
   console.log('')
-  console.log('Open this link and approve the sign-in (10 minutes):')
+  console.log('Open AtomHouse authorization / 点击这里打开 AtomHouse 授权')
   console.log(`  ${started.verification_uri_complete}`)
   console.log('')
   console.log(`Code, if you are reading this on another device: ${started.user_code}`)
@@ -397,6 +402,7 @@ async function list(args) {
 }
 
 const DELEGATED_CLI_COMMANDS = new Set([
+  'connect',
   'claim',
   'whoami',
   'workspace',
@@ -421,6 +427,11 @@ export async function main(argv) {
     return
   }
   if (args.command === 'login') {
+    // Captured stdout often reaches chat only after the command exits.
+    if (!args.wait && !process.stdout.isTTY) {
+      await runBundledCli(argv)
+      return
+    }
     await login(args)
     return
   }
@@ -465,6 +476,15 @@ export async function main(argv) {
   }
   console.log(`Installed ${path.basename(target)} into ${target}`)
   console.log('Restart your agent or reload skills.')
+  if (args.connect) {
+    console.log('')
+    const connectArgs = ['connect']
+    if (baseUrl) connectArgs.push('--base-url', baseUrl)
+    if (args.account) connectArgs.push('--account', args.account)
+    const code = await runBundledCli(connectArgs)
+    if (code && !process.exitCode) process.exitCode = code
+    return
+  }
   console.log('')
   console.log('Next:')
   console.log('  1. Sign in once so this machine can reach AtomHouse:')

@@ -69,3 +69,10 @@ test('doctor refuses to send token to a different origin than saved login origin
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('parses --connect flag on add', () => {
+  const args = parseArgs(['add', '--connect', '--base-url', 'https://atomhouse.cn'])
+  assert.equal(args.command, 'add')
+  assert.equal(args.connect, true)
+  assert.equal(args.baseUrl, 'https://atomhouse.cn')
+})

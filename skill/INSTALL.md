@@ -1,47 +1,78 @@
 # Install AtomHouse Skill
 
-Unzip into your skills directory as `atomhouse` (or install via `npx atomhouse-skill add`), then
-connect your account. Extract `<BASE_URL>` from the `skill.zip` URL (e.g. `https://atomhouse.cn`
-or your self-hosted URL).
+Use the origin of the `skill.zip` URL as `BASE_URL` (e.g. `https://atomhouse.cn`).
+You can also read this guide before downloading via `GET <BASE_URL>/api/v1/install.md`.
 
-> **Windows note:** if `curl.exe` fails with `CRYPT_E_REVOCATION_OFFLINE`, retry with `curl --ssl-no-revoke` (Windows Schannel only; never pass `-k`) or PowerShell `Invoke-WebRequest`. Node.js (`atomhouse.mjs`) uses OpenSSL and is unaffected.
+On Windows, for `curl.exe` `CRYPT_E_REVOCATION_OFFLINE` use `Invoke-WebRequest`
+or `curl --ssl-no-revoke` (Schannel only). Never use `-k`.
 
-## 1. Check Node.js (preferred path)
+## Where to Install
+
+| Agent | Skill directory (`<skill-dir>`) | Notes |
+|---|---|---|
+| Claude Code | `~/.claude/skills/atomhouse` | Project scope: `./.claude/skills/atomhouse` |
+| Antigravity | `~/.gemini/config/skills/atomhouse` | If using a separate skill registry, register/refresh it after installing or upgrading |
+| Codex / Cursor | `~/.agents/skills/atomhouse` | Project scope: `./.agents/skills/atomhouse` |
+| Other agents | `<skills-dir>/atomhouse` | Unzip so `SKILL.md` sits directly under `atomhouse/` |
+
+**No Node required (download & unzip):**
 
 ```bash
-node -v
+mkdir -p "<skills-dir>"
+curl -fsSL "<BASE_URL>/api/v1/skill.zip" -o /tmp/atomhouse-skill.zip
+unzip -oq /tmp/atomhouse-skill.zip -d "<skills-dir>"
 ```
 
-If **Node 14+** is available on macOS, Linux, or Windows, use `scripts/atomhouse.mjs`:
+**Shortcut (if Node 18+ is available):**
+
+```bash
+npx -y atomhouse-skill add --target <claude|antigravity|codex|cursor> --base-url https://atomhouse.cn --connect
+```
+
+## 1. First-Time Connect (1 Command)
+
+Run `connect` directly — it checks Node version, validates any existing token, and either returns your account/workspace summary or starts a single non-blocking authorization request.
 
 ```bash
 CLI="<skill-dir>/scripts/atomhouse.mjs"
-
-# 1) Check if already signed in to <BASE_URL>:
-node "$CLI" whoami --base-url <BASE_URL>
-
-# 2) If not signed in OR switching from another domain (overwrites old domain & clears old token):
-node "$CLI" login --base-url <BASE_URL>
+node "$CLI" connect --base-url https://atomhouse.cn
 ```
 
-**Important:** show `verification_uri_complete` on its own line as a bare link to the user (never
-run `open_command` silently). Then wait for approval (polls every 6s up to 10m):
+- If `node` is missing or older than **Node 14**, switch immediately to [reference/mcp-fallback.md](reference/mcp-fallback.md).
+- If the output contains `"status": "connected"`, you are done — report `account.email` and `workspaces` and ask what to build or query.
+- If it prints an authorization link and `USER-CODE`, continue to step 2.
+
+## 2. Send the Link and End This Turn
+
+Immediately send this as the **final visible chat reply**, substituting the
+complete URL (including its fragment) and the public code printed by `connect`:
+
+[点击这里打开 AtomHouse 授权](VERIFICATION_URI_COMPLETE)
+
+核对授权码 USER-CODE，点击「同意授权」后，回到这里回复「已授权」。
+
+In English use “Open AtomHouse authorization” and ask for “Approved”.
+In plain text put the full URL on its own line. Keep device secrets and tokens private.
+Tool output and progress messages may be hidden. End the turn here — do **not**
+open a browser, poll, start a background task, or request another code.
+
+**Only after the user confirms**, claim once from the same IP and account:
 
 ```bash
-node "$CLI" claim <USER-CODE> --wait
+node "$CLI" claim <USER-CODE>
 ```
 
-Once connected, verify your workspaces & apps:
+`claim` prints your connected account and workspace summary directly — no extra `workspace info` call is needed.
+Pending means resend the same link and stop. A local timeout does not mean expiry.
+Offer a new link only on server-confirmed expiry or explicit request.
+Stop on denial. If consumed, run `node "$CLI" whoami` first.
 
-```bash
-node "$CLI" workspace info
-```
+## 3. Behavior & Security Contract
 
-Reply briefly: connected (state `user.email`), and mention two next steps:
-- **Build an app** — `app create` + `site publish`
-- **Query existing data** — `table list` + `table describe` + `sql`
+- **Non-blocking auth**: `connect` and `login` make **one** HTTP request and exit immediately. They print only the public authorization URL and `USER-CODE` — never `device_code` or bearer tokens.
+- **Zero-dependency CLI**: `scripts/atomhouse.mjs` uses only Node.js built-in modules (`fs`, `http`/`https`, `os`, `path`, `readline`, `url`, `zlib`). It has no third-party dependencies, never invokes `child_process`, communicates only with `<BASE_URL>`, and stores credentials strictly under `~/.atomhouse_cfg/` (mode `0600`).
 
-## 2. If Node 14+ is NOT available
+## 4. Upgrading & Non-Interactive Environments
 
-Fall back to [reference/mcp-fallback.md](reference/mcp-fallback.md) for the `curl` + `/api/v1/mcp`
-onboarding steps.
+- **Upgrade an existing install**: run `node "$CLI" upgrade` (do not re-download `skill.zip` manually). Check first with `upgrade --check`. If your agent manages a separate skill registry (e.g. Antigravity), refresh the managed copy after upgrading.
+- **Headless / CI / Sandbox (`ATOMHOUSE_TOKEN`)**: skip the Device Flow by setting `ATOMHOUSE_TOKEN` (and optionally `ATOMHOUSE_BASE_URL`), then run `node "$CLI" connect --base-url <BASE_URL>` or any CLI command directly.
