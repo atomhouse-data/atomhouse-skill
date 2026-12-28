@@ -6,7 +6,7 @@ Read this when an app has multiple users, needs row/column scoping, or returns p
 
 - **Workspace `owner` / `admin`**: can create/update apps, manage members, define/assign/revoke app roles, deploy functions, publish/upload sites, and review access requests.
 - **Workspace `member`**: can only use apps where granted an app role; cannot create apps, deploy functions, publish sites, run DDL, or manage roles (`403`).
-- **Built-in app role**: only `admin`. It covers every table and cannot be deleted or redefined. A new app has **no default `member` role** — create every user-facing role explicitly with `app role set` before assigning people or approving access requests. Define the rows and columns each role needs; a role that is not listed gets no tables by default. Note: `fn deploy`, `site publish/upload`, and DDL require workspace `owner`/`admin` (or app `admin` role); custom narrow roles return `403`.
+- **Built-in app role**: only `admin`. It covers every table and cannot be deleted or redefined. A new app has **no default `member` role** — when building an app, **proactively create at least one non-admin user-facing role** (e.g. `user`, `member`, `editor`, `reader`, `staff`) with least-privilege table/row/column rules and a localized `--label`, so invitations, member assignments, and site auto-approve have a non-admin role ready. Define the rows and columns each role needs; a role that is not listed gets no tables by default. Note: `fn deploy`, `site publish/upload`, and DDL require workspace `owner`/`admin` (or app `admin` role); custom narrow roles return `403`.
 
 ## 2. Defining & Assigning Scoped App Roles
 
@@ -27,17 +27,17 @@ node "$CLI" app role delete reader -a my-app
 ```
 
 > **Pitfalls:**
-> - **Create the role before using it.** `app role assign` only accepts a role that already exists. New apps have only `admin`; there is no default `member`. For example, create `reader` first, then assign it.
+> - **Create the role before using it.** `app role assign` only accepts a role that already exists. New apps have only `admin`; there is no default `member`. Leaving an app with only `admin` leaves no non-admin role for invitations or site auto-approve — create at least one (e.g. `user`, `member`, `reader`, `editor`) right after creating the app.
 > - `app role assign` **only grants or replaces** a role — it **never revokes** access. Never run `assign admin` to clean up; use `app role revoke` (and `workspace member remove` to remove workspace membership).
 > - If a column referenced by `read_filter` (`owner_id = {user_id}`) is `NULL`, the row matches nobody. Ensure inserts/triggers populate `owner_id` (`NOT NULL`).
 
-### Public site & Guest role (anonymous visitors — opt-in only)
+### Public site, Guest role & In-app sign-in
 
-Keep sites **private (login-required)** by default. Do **not** request public site access unless the user explicitly asks for it. When deciding whether to open `guest`:
+Keep internal/personal sites **private (login-required)** by default. When an app genuinely needs to be public (such as a public portal, catalog, showcase, or public submission form), you may request public (no-login) site access. Once a site is public, **explicitly configure how visitors access data** so pages don't hit unhandled `401` errors:
 
 1. **Private site (default)** — only signed-in, authorized users can open the site; do **not** create `guest`.
-2. **Public site without `guest` role** — anyone can open the landing/login page, then sign in via `site-auth` before reading or writing app data.
-3. **Public site + `guest` role (opt-in only)** — only when the user explicitly asks for anonymous browsing or public form submission without sign-in.
+2. **Public site + in-app sign-in (`site-auth`, no `guest`)** — anyone can open the landing/public UI, and signed-in actions redirect via `https://<instance>/api/v1/site-auth?return=${encodeURIComponent(location.href)}` (check `/api/v1/auth/me` on load).
+3. **Public site + `guest` role (optionally with in-app sign-in)** — create a `guest` role with minimal table permissions for anonymous browsing (`can_read: true`) or public form submission (`can_read: false, can_write: true`), and add an in-app `site-auth` sign-in button if visitors also need personal/member features.
 
 A role named **`guest`** is the only role for unauthenticated visitors. Only the tables you grant are reachable, under the same row filters and column lists; `can_write: true` with `can_read: false` is allowed for public submission forms (insert only, never update or delete). The guest role cannot be assigned to a member.
 

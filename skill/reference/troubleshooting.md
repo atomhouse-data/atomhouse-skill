@@ -15,6 +15,7 @@ node "$CLI" doctor --base-url https://atomhouse.cn
 |---|---|---|
 | `node: command not found` or `Node.js 14+ is required` | Node missing or too old | Use [mcp-fallback.md](mcp-fallback.md) (Remote MCP or `curl`). |
 | `401 Unauthorized` / `expired session` | Token revoked or expired | Run `node "$CLI" connect --base-url <BASE_URL>` to re-authorize (or refresh `ATOMHOUSE_TOKEN`). |
+| `401` on a public (no-login) site | Site is public but has no `guest` role or in-app sign-in entry | Define a minimal `guest` role for anonymous read/submit and/or add an in-app sign-in button redirecting to `/api/v1/site-auth`; see [access.md](access.md) and [rest-api.md](rest-api.md). |
 | `stored token ... is bound to X, not Y` | Switching between `.cn`, `.cloud`, or self-hosted | Run `node "$CLI" connect --base-url <Y>` (automatically clears the old token for that account). |
 | `403` on an app or table | Missing app role (new apps have no default `member` role) or disabled member | Check `app role list -a <app>` and assign an explicit role via `app role set` / `app role assign`; see [access.md](access.md). |
 | `403` / CSRF mismatch on browser `POST`/`PATCH`/`DELETE` | Missing or stale `x-csrf-token` header | Read the `*_csrf` cookie and send it as `x-csrf-token` with `credentials: 'include'`; see [rest-api.md](rest-api.md). |

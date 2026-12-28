@@ -1,6 +1,6 @@
 ---
 name: atomhouse
-version: 0.11.0
+version: 0.11.1
 description: "Build and launch hosted full-stack web apps, iOS and Android apps, smart devices with Web pairing, mini programs, forms, and admin panels on AtomHouse with isolated databases, role-based access, JS functions & scheduled triggers, object storage, and built-in AI/MCP. Use when the user mentions AtomHouse or wants to build and deploy an online app with accounts and a database. Not for local-only codebases or static pages with no backend."
 triggers: ["atomhouse", "atomhouse app", "atomhouse site", "atomhouse integration", "AtomHouse IoT", "智能设备扫码绑定", "build and host a web app with accounts and database", "带账号和数据库的网站", "做一个可以直接上线的表单或管理后台", "给应用加 AI 助手"]
 ---
@@ -104,14 +104,16 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
    ```
    > **Store binary files in object storage, not DuckDB columns.** Upload images/audio/video/PDFs with `object put ... --file` and store only the key + metadata in table rows (no base64/BLOB chunks).
 
-3. **Create roles & verify access** (before approving members — see [reference/access.md](reference/access.md)):
-   A new app has only the `admin` role (no default `member` role). Create explicit roles first:
+3. **Create at least one non-admin role & verify access** (see [reference/access.md](reference/access.md)):
+   A new app only has the built-in `admin` role (no default `member` role). **Always create at least one non-admin user-facing role** tailored to the app (e.g. `user`, `member`, `staff`, `editor`, `reader`) with table permissions, row filters, and a localized `--label`, so normal users can be invited, assigned, or auto-approved without giving them `admin`:
    ```bash
-   node "$CLI" app role set reader -a myapp --description "Own rows only" \
-     --json '{"tables":[{"table":"notes","can_read":true,"can_write":false,"read_filter":"owner_id = {user_id}"}]}'
+   node "$CLI" app role set user -a myapp --label '{"zh":"普通用户","en":"User"}' --description "Own rows only" \
+     --json '{"tables":[{"table":"notes","can_read":true,"can_write":true,"read_filter":"owner_id = {user_id}","write_filter":"owner_id = {user_id}"}]}'
    node "$CLI" app access review <request-id> -a myapp --approve
    ```
-   > **Keep sites private (login-required) by default.** Do **not** request public site access or create a `guest` role unless the user explicitly asks for anonymous/public access. Even for a public site, only create `guest` if anonymous visitors need direct data/form access, and keep `--guest-ai` and `--guest-functions` **off** unless explicitly requested (details in [reference/access.md](reference/access.md)).
+   > **Private by default; public sites need explicit visitor access.** Keep internal/personal sites private (login-required) by default. When an app genuinely needs public access (e.g. public portal, showcase, public form), you may request public site access — once public, explicitly handle visitor access so the app doesn't fail with `401`:
+   > - **Guest read/write**: create a `guest` role with minimal table permissions (e.g. public read or insert-only form submit); keep `--guest-ai` and `--guest-functions` **off** unless needed.
+   > - **In-app sign-in**: add a sign-in button redirecting to `https://<instance>/api/v1/site-auth?return=${encodeURIComponent(location.href)}` (check `/api/v1/auth/me` for current session). Can be combined with `guest` (details in [reference/access.md](reference/access.md)).
    If you borrow a test account (`workspace test-account borrow`), **always** revoke its app role, remove workspace membership, and return it (`workspace test-account return`) when done.
 
 4. **Publish static site & upload files**:
@@ -121,6 +123,11 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
    node "$CLI" site status -a myapp
    ```
    **Post-publish check:** after `site status` shows zero errors, verify **both a read AND a write** (`POST`/`PATCH`/`DELETE`) with a real signed-in session before handing off.
+   **After publishing the site (handoff reply — keep it short, in the user's language):** share the live app URL and created role(s), then briefly note what they can do next:
+   - **Share the app link**: send the URL directly; for an open app, enable sign-in auto-approval in Console → Site so signed-in visitors can use it right away.
+   - **Showcase & blog**: share to the Showcase gallery (supports cloneable/paid templates) or publish a creator blog post.
+   - **Expand to more platforms**: reuse the same app & data for a WeChat Mini Program, iOS/Android app, or smart device.
+   - **Iterate & analyze data**: come back anytime to add features, run SQL / cross-app data analysis, or connect external data & scheduled jobs.
 
 ## 5. Generated App REST API (Quick Rules)
 
