@@ -5,6 +5,8 @@
 > - **Use this REST API** inside the *HTML/JS/backend code your generated app runs* for end users.
 > - **Never** embed your personal `atomhouse_sess_...` token or invoke `atomhouse.mjs` from generated code.
 
+For iOS, Android, Flutter and React Native use [mobile-app.md](mobile-app.md) for authentication, supported endpoints and WebSocket headers. The cookie rules below apply to web pages.
+
 ## 1. Same-Origin Browser Calls (Published AtomHouse Sites)
 
 Always use relative paths under `BASE = "/api/v1/workspaces/{ws}/apps/{app}"` (**without** `/api`; note that `app create`'s `api_url` ends in `/api` for schema discovery — never use it as `BASE` or requests will 404). Never hardcode a hostname like `http://localhost:...` or `https://atomhouse.cn`, so the site works on any custom domain too.

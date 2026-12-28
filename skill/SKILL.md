@@ -1,8 +1,8 @@
 ---
 name: atomhouse
-version: 0.8.1
-description: "Build and launch hosted full-stack web apps, mini programs, forms, and admin panels on AtomHouse with isolated databases, role-based access, JS functions & scheduled triggers, object storage, and built-in AI/MCP. Use when the user mentions AtomHouse or wants to build and deploy an online app with accounts and a database. Not for local-only codebases or static pages with no backend."
-triggers: ["atomhouse", "atomhouse app", "atomhouse site", "atomhouse integration", "build and host a web app with accounts and database", "带账号和数据库的网站", "做一个可以直接上线的表单或管理后台", "给应用加 AI 助手"]
+version: 0.11.0
+description: "Build and launch hosted full-stack web apps, iOS and Android apps, smart devices with Web pairing, mini programs, forms, and admin panels on AtomHouse with isolated databases, role-based access, JS functions & scheduled triggers, object storage, and built-in AI/MCP. Use when the user mentions AtomHouse or wants to build and deploy an online app with accounts and a database. Not for local-only codebases or static pages with no backend."
+triggers: ["atomhouse", "atomhouse app", "atomhouse site", "atomhouse integration", "AtomHouse IoT", "智能设备扫码绑定", "build and host a web app with accounts and database", "带账号和数据库的网站", "做一个可以直接上线的表单或管理后台", "给应用加 AI 助手"]
 ---
 
 # atomhouse
@@ -47,13 +47,15 @@ node "$CLI" logout                                   # revoke current session an
 | Domain | CLI Resource | Key Operations | Read Reference ONLY When |
 |---|---|---|---|
 | **Workspace** | `workspace` | `info [--full]`, cross-app `query`, `test-account borrow\|return`, `member add\|remove` | — |
-| **Apps & Access** | `app` | `create`, `update`, `access request\|list\|review`, `role list\|set\|assign\|revoke\|delete` | [reference/access.md](reference/access.md) (roles, RLS/column policies, 403s) |
+| **Apps & Access** | `app` | `create`, `platforms`, `update`, `access request\|list\|review`, `role list\|set\|assign\|revoke\|delete` | [reference/access.md](reference/access.md) (roles, RLS/column policies, 403s) |
 | **Data, SQL & Objects** | `table`, `sql`, `object` | `list`, `describe`, `create`, `read`, `insert`, `update`, `delete`, `model`, `object put\|get\|acl` | [reference/data.md](reference/data.md) (date math, `Hugeint` sums, CSV, binary rules) |
 | **Functions & Triggers** | `fn` | `deploy`, `test`, `call`, `task start\|status`, `trigger create\|list\|delete` | [reference/functions.md](reference/functions.md) (JS runtime, schedules, `atomhouse.http`) |
 | **Built-in AI** | `app ai`, `fn ai-tool` | `app ai get\|set` (provider/model/tools/MCP), expose functions as AI tools | [reference/ai.md](reference/ai.md) (`atomhouse.ai`, external MCP OAuth) |
 | **Sites, Domains & Releases** | `site`, `release` | `publish`, `upload --dir`, `download --all`, `status`, `origins`, `connection`, `domain`, `release` | [reference/hosting-advanced.md](reference/hosting-advanced.md) (releases, secrets, custom domains) |
 | **Showcases ("分享作品")** | `showcase` | `share`, `media add\|delete`, `list`, `get`, `delete` | [reference/showcases.md](reference/showcases.md) (publishing to `/showcases`) |
 | **Creator Blog ("创作博客")** | `blog` | `create`, `update`, `delete`, `list`, `get`, `media add` | [reference/blog.md](reference/blog.md) (articles on `/blog`) |
+| **Smart devices / IoT / ESP32 / Raspberry Pi** | `app iot` | Web pairing, Ed25519 device identity and state over HTTPS/WSS | [reference/smart-devices.md](reference/smart-devices.md) before generating firmware |
+| **iOS / Android / Flutter / React Native** | `app oauth` | Configure allowed callbacks, browser PKCE, app-scoped REST and WebSocket | [reference/mobile-app.md](reference/mobile-app.md) before building native login |
 | **WeChat Mini Program** | — | Native `wx.login()` → Bearer token backend (no Site required) | [reference/wechat-miniprogram.md](reference/wechat-miniprogram.md) |
 | **Data Integrations ("集成")** | `integration` | Sync DBs, REST APIs, SaaS/ERP, webhooks, edge agents (low-frequency) | [reference/integrations.md](reference/integrations.md) (do NOT preload) |
 | **Full CLI Flags** | — | Complete flags & examples for all commands | [reference/cli.md](reference/cli.md) |
@@ -62,6 +64,16 @@ node "$CLI" logout                                   # revoke current session an
 | **Troubleshooting** | `doctor` | Common 401/403/CSRF/claim/origin issues & fixes | [reference/troubleshooting.md](reference/troubleshooting.md) |
 
 ## 4. Core CLI Workflows
+
+### One app across Web, WeChat, iOS and Android
+
+Use one workspace and one AtomHouse app for a product that shares data. Inspect the existing project and run `node "$CLI" workspace info --full` and `node "$CLI" app platforms -w WS -a APP` before adding a platform. Reuse the same app slug, tables, objects, functions and roles. Create the backend once for a new product. An unavailable platform entry means its configuration could not be read. Keep the existing app.
+
+Publish Web sites under this app. Configure [WeChat](reference/wechat-miniprogram.md) on it and enable [iOS and Android sign-in](reference/mobile-app.md) with `app oauth get` and `app oauth set` using the same -w and -a. Preserve all existing callbacks when adding a new one. Prefer the exact `hosted_redirect_uri` returned by the instance when available. Supply the signed app identities in hosted and keep both platforms when updating it. Custom domains require DNS verification. Users sign in separately on each platform. Use the same AtomHouse identity for private rows and offer WeChat binding before the first write. Avoid duplicate tables and cross-platform sync jobs.
+
+For hardware, open the device’s pairing QR in a browser and let the user confirm it. Use the dedicated IoT API. Keep Agent login, app credentials and user tokens off the device. The [Python lamp example](scripts/smart-device.py) runs locally.
+
+For native sign-in, use a system browser with PKCE. Use ASWebAuthenticationSession with an HTTPS callback on supported iOS versions or Safari with Universal Links, and Android Custom Tabs with verified App Links. Avoid embedded WebViews. Implement [return to the app](reference/mobile-app.md#return-to-the-app) for both hosted and custom callbacks. Verify the handoff on a signed device build before claiming it works. Keep API and WebSocket traffic on the AtomHouse API host.
 
 ### Path A — Inspect & Query Existing Data
 
@@ -77,7 +89,7 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
 
 ### Path B — Build, Secure & Publish a Full-Stack App
 
-1. **Create or update the app** (**slug: 1–16 lowercase `[a-z0-9]`, no hyphens**):
+1. **Reuse the existing app or create it once** (**slug: 1–16 lowercase `[a-z0-9]`, no hyphens**):
    ```bash
    node "$CLI" app create "My App" --slug myapp --description "Notes tracker" \
      --json '{"tables":[{"name":"notes","columns":[{"name":"id","type":"BIGINT","nullable":false,"auto_increment":true},{"name":"owner_id","type":"VARCHAR","nullable":false},{"name":"body","type":"VARCHAR","nullable":false}],"primary_key":["id"]}]}'

@@ -26,7 +26,7 @@ Auth:
 
 Resources:
   workspace  info | query <sql> | test-account <borrow|return> | member <add|remove>
-  app        create <name> | update | ai <get|set> | access <request|list|review> | role <list|set|assign|revoke|delete>
+  app        create <name> | platforms | iot <get|enable|disable|list|desired|unbind> | oauth <get|set|verify> | update | ai <get|set> | access <request|list|review> | role <list|set|assign|revoke|delete>
   table      list | describe <t> | create <t> | drop <t> | read <t> | insert <t> | update <t> | delete <t> | model <list|create>
   sql        <query>
   object     list | get <key> | put <key> | acl <key> | delete <key>
@@ -55,6 +55,14 @@ const RESOURCE_HELP = {
   workspace member remove <--user-id ID|--atom-id ID|--email E> [-w WS]`,
   app: `app — App, AI, access & role commands
   app create <name> [-w WS] [--slug SLUG] [--description D] [--json/--data-file]  (slug: 1-16 lowercase [a-z0-9], no hyphens)
+  app platforms -a APP [-w WS]   Show shared API, Web, WeChat, OAuth and IoT settings
+  app iot get|enable|disable|list -a APP [-w WS]
+  app iot desired -a APP --id DEVICE_ID --json '{"on":true}'
+  app iot unbind -a APP --id DEVICE_ID
+  app oauth get -a APP [-w WS]
+  app oauth set -a APP --json '{"enabled":true,"redirect_uris":[],"hosted":{"ios":{"team_id":"ABCDE12345","bundle_id":"com.example.crm"}}}'  CN hosted callback
+  app oauth set -a APP --json '{"enabled":true,"redirect_uris":["https://login.example.com/callback"]}'  Replace the full custom list, keep hosted settings
+  app oauth verify -a APP --domain login.example.com
   app update -a <app> [--name N] [--description D] [--requests-open true|false]
   app ai get -a <app>
   app ai set -a <app> [--provider P] [--model M] [--builtin-tools a,b] [--external-mcp true|false] [--max-steps N] [--json/--data-file]
@@ -341,6 +349,7 @@ function parseFlags(argv) {
   const positionals = []
   const opts = { jsonFlag: undefined, wait: false, count: false, allowInsecureHttp: false }
   const valFlags = {
+    '--domain': 'domain',
     '-w': 'workspace', '--workspace': 'workspace',
     '-a': 'app', '--app': 'app',
     '-s': 'site', '--site': 'site',
@@ -2342,6 +2351,91 @@ export async function runCli(
       saved.push({ path: rel, bytes: buf.byteLength })
     }
     out(JSON.stringify({ site: targetSite.slug, dir: outDir, files: saved }, null, 2))
+    return 0
+  }
+
+  if (cmd === 'app' && positionals[1] === 'platforms') {
+    const app = requireVal(opts.app, '--app')
+    const workspace = await resolveWorkspaceForRest(fetchImpl, baseUrl, token, opts.workspace)
+    const base = `${baseUrl}/api/v1/workspaces/${encodeURIComponent(workspace)}/apps/${encodeURIComponent(app)}`
+    const get = path => fetchJson(fetchImpl, base + path, {
+      method: 'GET', headers: { authorization: `Bearer ${token}` },
+    })
+    // A missing permission or an older server should not hide the other platforms.
+    const [web, mini, mobile, iot] = await Promise.allSettled([
+      get('/sites'), get('/auth/wechat-mini/config'), get('/auth/oauth'), get('/iot/config'),
+    ])
+    const unavailable = r => ({ unavailable: true, status: r.reason?.status ?? null })
+    const wx = mini.value?.config
+    out(JSON.stringify({
+      workspace, app, rest: base, realtime: base.replace(/^http/, 'ws') + '/realtime',
+      web: web.status === 'rejected' ? unavailable(web)
+        : web.value.sites.map(({ site, url }) => ({ slug: site.slug, url })),
+      wechat: mini.status === 'rejected' ? unavailable(mini)
+        : wx ? { wechat_app_id: wx.wechat_app_id, enabled: wx.enabled } : null,
+      iot: iot.status === 'rejected' ? unavailable(iot) : iot.value,
+      oauth: mobile.status === 'rejected' ? unavailable(mobile) : mobile.value,
+    }, null, 2))
+    return 0
+  }
+
+  if (cmd === 'app' && positionals[1] === 'iot') {
+    const action = positionals[2]
+    if (!['get', 'enable', 'disable', 'list', 'desired', 'unbind'].includes(action)) {
+      throw new Error('usage: app iot <get|enable|disable|list|desired|unbind> -a APP')
+    }
+    const app = requireVal(opts.app, '--app')
+    const ws = await resolveWorkspaceForRest(fetchImpl, baseUrl, token, opts.workspace)
+    const base = `${baseUrl}/api/v1/workspaces/${encodeURIComponent(ws)}/apps/${encodeURIComponent(app)}/iot`
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+    const init = { headers, method: 'GET' }
+    let path = action === 'list' ? '/devices' : '/config'
+    if (action === 'enable' || action === 'disable') {
+      init.method = 'PUT'
+      init.body = JSON.stringify({ enabled: action === 'enable' })
+    } else if (action === 'unbind' || action === 'desired') {
+      path = '/devices/' + encodeURIComponent(requireVal(opts.id, '--id'))
+      init.method = action === 'unbind' ? 'DELETE' : 'PUT'
+      if (action === 'desired') {
+        if (opts.jsonFlag === undefined && !opts.dataFile) throw new Error('provide the full desired state with --json or --data-file')
+        init.body = JSON.stringify(await readExtraJson(opts, stdin))
+      }
+    }
+    out(JSON.stringify(await fetchJson(fetchImpl, base + path, init), null, 2))
+    return 0
+  }
+
+  if (cmd === 'app' && positionals[1] === 'oauth') {
+    const action = positionals[2]
+    if (!['get', 'set', 'verify'].includes(action)) throw new Error('usage: app oauth <get|set|verify> -a APP')
+    const app = requireVal(opts.app, '--app')
+    const ws = await resolveWorkspaceForRest(fetchImpl, baseUrl, token, opts.workspace)
+    const url = `${baseUrl}/api/v1/workspaces/${encodeURIComponent(ws)}/apps/${encodeURIComponent(app)}/auth/oauth`
+    const headers = { authorization: `Bearer ${token}` }
+    const init = { headers, method: 'GET' }
+    if (action !== 'get') {
+      const body = action === 'verify'
+        ? { domain: requireVal(opts.domain, '--domain') }
+        : await readExtraJson(opts, stdin)
+      if (action === 'set' && (typeof body?.enabled !== 'boolean' || !Array.isArray(body?.redirect_uris))) {
+        throw new Error('app oauth set needs enabled and the complete redirect_uris array via --json or --data-file')
+      }
+      if (action === 'set' && 'hosted' in body) {
+        const h = body.hosted
+        if (!h || typeof h !== 'object' || Array.isArray(h) || Object.keys(h).some(k => !['ios', 'android'].includes(k))) {
+          throw new Error('hosted accepts ios and android objects. Use {} to remove both.')
+        }
+        if ('ios' in h && (!h.ios?.team_id || !h.ios?.bundle_id)) throw new Error('hosted.ios needs team_id and bundle_id')
+        if ('android' in h && (!h.android?.package_name || !Array.isArray(h.android?.sha256_cert_fingerprints) || !h.android.sha256_cert_fingerprints.length)) {
+          throw new Error('hosted.android needs package_name and sha256_cert_fingerprints')
+        }
+      }
+      headers['content-type'] = 'application/json'
+      init.method = action === 'set' ? 'PUT' : 'POST'
+      init.body = JSON.stringify(body)
+    }
+    const result = await fetchJson(fetchImpl, url + (action === 'verify' ? '/verify' : ''), init)
+    out(JSON.stringify(result, null, 2))
     return 0
   }
 

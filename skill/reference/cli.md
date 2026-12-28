@@ -2,6 +2,20 @@
 
 Compatible with **Node 14+** (zero external dependencies; uses `fetch` on Node 18+ and built-in `http`/`https` on Node 14/16).
 
+## Shared app across platforms
+
+Run `node scripts/atomhouse.mjs app platforms -w acme -a crm` to list Web sites, WeChat configuration, OAuth callbacks and their shared REST and realtime URLs. Keep the same workspace and app when adding a platform. An unavailable result means the server could not return that platform’s configuration.
+
+## Smart devices
+
+Use `app iot get|enable|disable|list -w WORKSPACE -a APP`. Send a complete desired state with `app iot desired -w home -a lights --id DEVICE_ID --json '{"on":true}'`. Unpair with `app iot unbind -w home -a lights --id DEVICE_ID` only when requested. This deletes state and revokes the credential. See [smart-devices.md](smart-devices.md).
+
+## Mobile apps
+
+Read `app oauth get -a APP [-w WS]` first. On CN use the returned `hosted_redirect_uri` when available. For a new iOS app use `app oauth set -a APP --json '{"enabled":true,"redirect_uris":[],"hosted":{"ios":{"team_id":"ABCDE12345","bundle_id":"com.example.crm"}}}'`. Preserve existing Android settings and custom URLs. See [mobile-app.md](mobile-app.md) for both platforms.
+
+For custom domains, read the current settings first. Use `app oauth set -a APP --json '{"enabled":true,"redirect_uris":["https://login.example.com/callback"]}'` with the complete list. Removing a callback revokes its sessions. Verify pending domains with `app oauth verify -a APP --domain login.example.com`. See [mobile-app.md](mobile-app.md) for DNS verification, link association and runtime login.
+
 ## Scope & Safety Rules
 
 - **`-w / --workspace <slug>`**: **Optional everywhere.** Defaults to your account's default workspace; pass `-w` to target another workspace.

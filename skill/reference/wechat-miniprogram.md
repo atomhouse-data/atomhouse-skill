@@ -46,7 +46,7 @@ Best for automated builds or CI when DevTools GUI is not running:
 
 ### A. Configure AtomHouse App (`AppID` + `AppSecret`)
 Mini Programs **must not** embed `AppSecret` in client JS. Store it sealed on AtomHouse:
-- In Console: **App → 设置 → 微信小程序接入** → enter `AppID`, `AppSecret`, a `default_role` you created for the app (e.g. `visitor`; not `admin`), `token_ttl_days` (default `30`), and **`auto_join`**:
+- In Console: **App → 设置 → 多端接入 → 微信小程序** → enter `AppID`, `AppSecret`, a `default_role` you created for the app (e.g. `visitor`; not `admin`), `token_ttl_days` (default `30`), and **`auto_join`**:
   - **Checked (`auto_join: true`)**: new WeChat users immediately receive `default_role` (open consumer Mini Programs).
   - **Unchecked (`auto_join: false`)**: new WeChat users receive `role: null` and `requires_approval: true`; they must submit an access request (`POST .../requests`) and wait for admin approval before reading app tables.
 - Never use `admin` as `default_role` (forbidden by server). New apps only have `admin`, so create the default role first with `app role set` — there is no built-in `member` role to pick.
@@ -68,7 +68,7 @@ In **微信公众平台 (`mp.weixin.qq.com`) → 开发管理 → 开发设置 �
 ## 4. End-to-End Development Workflow
 
 1. **Build the AtomHouse backend first** using `node <skill-dir>/scripts/atomhouse.mjs`:
-   - `app create` → `table create` → `app role set` (create non-admin roles with row/column policies, e.g. `owner_id = auth.user_id()`).
+   - Reuse the same workspace and app as Web, iOS and Android. Inspect `app platforms -w WS -a APP` and `table list -w WS -a APP`. Only run `app create` for a new backend. Configure missing roles and tables on that app. Offer account binding before writing personal records.
    - Deploy any JS functions (`fn deploy`) needed for server-side logic or third-party APIs (`msgSecCheck`, WeChat Pay, etc.).
    - **Do NOT** run `site create` / `site upload` unless a web admin or `<web-view>` is also requested.
 2. **Check WeChat Mini Program config** (`GET /api/v1/workspaces/{ws}/apps/{app}/auth/wechat-mini/config`):
