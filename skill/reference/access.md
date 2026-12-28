@@ -31,15 +31,21 @@ node "$CLI" app role delete reader -a my-app
 > - `app role assign` **only grants or replaces** a role — it **never revokes** access. Never run `assign admin` to clean up; use `app role revoke` (and `workspace member remove` to remove workspace membership).
 > - If a column referenced by `read_filter` (`owner_id = {user_id}`) is `NULL`, the row matches nobody. Ensure inserts/triggers populate `owner_id` (`NOT NULL`).
 
-### Guest role (anonymous visitors)
+### Public site & Guest role (anonymous visitors — opt-in only)
 
-A role named **`guest`** is the only role for unauthenticated visitors. Create it to let a public site use the API without signing in. Only the tables you grant are reachable, under the same row filters and column lists; `can_write: true` with `can_read: false` is allowed for public submission forms (insert only, never update or delete). The guest role cannot be assigned to a member.
+Keep sites **private (login-required)** by default. Do **not** request public site access unless the user explicitly asks for it. When deciding whether to open `guest`:
 
-`guest_ai` and `guest_functions` are separate, opt-in switches — a guest role alone does **not** open `/ai` or `/fn`:
+1. **Private site (default)** — only signed-in, authorized users can open the site; do **not** create `guest`.
+2. **Public site without `guest` role** — anyone can open the landing/login page, then sign in via `site-auth` before reading or writing app data.
+3. **Public site + `guest` role (opt-in only)** — only when the user explicitly asks for anonymous browsing or public form submission without sign-in.
+
+A role named **`guest`** is the only role for unauthenticated visitors. Only the tables you grant are reachable, under the same row filters and column lists; `can_write: true` with `can_read: false` is allowed for public submission forms (insert only, never update or delete). The guest role cannot be assigned to a member.
+
+`guest_ai` and `guest_functions` are separate, opt-in switches — keep both `false` unless the user explicitly asks to expose `/ai` or `/fn` to anonymous visitors:
 
 ```bash
+# Minimal anonymous read/submit example (guest_ai & guest_functions stay off by default):
 node "$CLI" app role set guest -a my-app \
-  --guest-ai true --guest-functions true \
   --json '{"tables":[
     {"table":"posts","can_read":true,"can_write":false,"read_filter":"published = true"},
     {"table":"leads","can_read":false,"can_write":true}

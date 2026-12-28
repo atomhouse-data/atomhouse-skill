@@ -110,10 +110,8 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
    node "$CLI" app role set reader -a myapp --description "Own rows only" \
      --json '{"tables":[{"table":"notes","can_read":true,"can_write":false,"read_filter":"owner_id = {user_id}"}]}'
    node "$CLI" app access review <request-id> -a myapp --approve
-   # Anonymous visitors need a `guest` role:
-   node "$CLI" app role set guest -a myapp --guest-ai true --guest-functions true \
-     --json '{"tables":[{"table":"notes","can_read":true,"can_write":false,"read_filter":"published = true"}]}'
    ```
+   > **Keep sites private (login-required) by default.** Do **not** request public site access or create a `guest` role unless the user explicitly asks for anonymous/public access. Even for a public site, only create `guest` if anonymous visitors need direct data/form access, and keep `--guest-ai` and `--guest-functions` **off** unless explicitly requested (details in [reference/access.md](reference/access.md)).
    If you borrow a test account (`workspace test-account borrow`), **always** revoke its app role, remove workspace membership, and return it (`workspace test-account return`) when done.
 
 4. **Publish static site & upload files**:
