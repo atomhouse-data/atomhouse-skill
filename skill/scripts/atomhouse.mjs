@@ -14,8 +14,8 @@ const DEFAULT_BASE_URL = 'https://atomhouse.cn'
 const HELP = `atomhouse — AtomHouse CLI
 
 Auth:
-  node scripts/atomhouse.mjs connect      [--base-url URL] [--account NAME] [--no-upgrade]
-  node scripts/atomhouse.mjs login        [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs connect      [--base-url URL] [--account NAME] [--client NAME] [--no-upgrade]
+  node scripts/atomhouse.mjs login        [--base-url URL] [--account NAME] [--client NAME]
   node scripts/atomhouse.mjs claim        <code> [--wait] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs whoami       [--full] [--no-upgrade] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs doctor       [--base-url URL] [--account NAME]
@@ -367,7 +367,7 @@ function parseFlags(argv) {
     '--provider': 'provider', '--model': 'model',
     '--kind': 'kind', '--at': 'at', '--table': 'table', '--events': 'events',
     '-f': 'file', '--file': 'file', '--data-file': 'dataFile', '--json': 'jsonFlag',
-    '--base-url': 'baseUrl', '--account': 'account', '--visibility': 'visibility', '--dir': 'dir',
+    '--base-url': 'baseUrl', '--account': 'account', '--client': 'clientName', '--visibility': 'visibility', '--dir': 'dir',
     '--tagline': 'tagline', '--description-file': 'descriptionFile', '--category': 'category',
     '--access-mode': 'accessMode', '--q': 'q', '--order': 'order', '--caption': 'caption',
     '--summary': 'summary', '--content-file': 'contentFile', '--cover': 'cover', '--id': 'id',
@@ -1606,11 +1606,82 @@ async function collectDirFiles(rootDir, currentDir = rootDir) {
   return out
 }
 
-async function startDeviceLogin({ fetchImpl, baseUrl, targetOrigin, savedOrigin, account, allowInsecureHttp, out, err }) {
+export function detectAgentClientName({
+  explicitClient = '',
+  env = process.env,
+  scriptPath = fileURLToPath(import.meta.url),
+} = {}) {
+  const explicit = String(explicitClient || env?.ATOMHOUSE_CLIENT_NAME || '').trim()
+  if (explicit) return explicit.slice(0, 80)
+
+  const has = (...keys) => keys.some((k) => Boolean(env?.[k] && String(env[k]).trim()))
+  const envKeys = env ? Object.keys(env) : []
+
+  if (has('CODEBUDDY_SESSION_ID', 'CODEBUDDY_CONVERSATION_REQUEST_ID', 'WORKBUDDY_SESSION_ID', 'WORKBUDDY_APP')) {
+    return 'WorkBuddy'
+  }
+  if (
+    has('ANTIGRAVITY_AGENT', 'ANTIGRAVITY_SESSION_ID', 'AGY_ACCOUNT', 'AGY_CONVERSATION_ID')
+    || envKeys.some((k) => k.startsWith('ANTIGRAVITY_'))
+  ) {
+    return 'Antigravity'
+  }
+  if (has('CLAUDECODE', 'CLAUDE_CODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CONFIG_DIR')) {
+    return 'Claude Code'
+  }
+  if (has('CODEX_THREAD_ID', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'CODEX_CI', 'CODEX_HOME')) {
+    return 'Codex'
+  }
+  if (has('CURSOR_AGENT', 'CURSOR_TRACE_ID', 'CURSOR_SESSION_ID') || env?.TERM_PROGRAM === 'cursor') {
+    return 'Cursor'
+  }
+  if (has('WINDSURF_SESSION_ID', 'CODEIUM_EDITOR_APP_ROOT') || envKeys.some((k) => k.startsWith('WINDSURF_'))) {
+    return 'Windsurf'
+  }
+  if (has('QWEN_CODE', 'QWEN_WORK', 'QWEN_SESSION_ID')) {
+    return 'QwenWork'
+  }
+  if (has('QODER_SESSION_ID', 'QODER_CLI')) {
+    return 'Qoder'
+  }
+  if (has('OPENCLAW_SESSION_ID', 'OPENCLAW_HOME')) {
+    return 'OpenClaw'
+  }
+  if (has('TRAE_SESSION_ID', 'TRAE_AGENT')) {
+    return 'Trae'
+  }
+  if (has('DEEPSEEK_HARNESS', 'DEEPSEEK_AGENT')) {
+    return 'DeepSeek Harness'
+  }
+  if (has('OPENCODE', 'OPENCODE_SESSION_ID')) {
+    return 'OpenCode'
+  }
+  if (has('GEMINI_CLI', 'GEMINI_CLI_VERSION')) {
+    return 'Gemini CLI'
+  }
+
+  const normPath = String(scriptPath || '').replace(/\\/g, '/').toLowerCase()
+  if (normPath.includes('/.workbuddy/') || normPath.includes('/.codebuddy/')) return 'WorkBuddy'
+  if (normPath.includes('/.gemini/antigravity/')) return 'Antigravity'
+  if (normPath.includes('/.claude/')) return 'Claude Code'
+  if (normPath.includes('/.codex/')) return 'Codex'
+  if (normPath.includes('/.cursor/')) return 'Cursor'
+  if (normPath.includes('/.windsurf/') || normPath.includes('/.codeium/')) return 'Windsurf'
+  if (normPath.includes('/.qwen/')) return 'QwenWork'
+  if (normPath.includes('/.qoder/')) return 'Qoder'
+  if (normPath.includes('/.openclaw/')) return 'OpenClaw'
+  if (normPath.includes('/.trae/')) return 'Trae'
+  if (normPath.includes('/.opencode/')) return 'OpenCode'
+  if (normPath.includes('/.gemini/')) return 'Gemini CLI'
+
+  return 'AtomHouse CLI'
+}
+
+async function startDeviceLogin({ fetchImpl, baseUrl, targetOrigin, savedOrigin, account, clientName, allowInsecureHttp, out, err }) {
   const start = await fetchJson(fetchImpl, `${baseUrl}/api/v1/auth/device`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ client_name: 'atomhouse-cli' }),
+    body: JSON.stringify({ client_name: detectAgentClientName({ explicitClient: clientName }) }),
   })
   if (savedOrigin && savedOrigin !== targetOrigin) {
     await removeToken({ account })
@@ -2058,6 +2129,7 @@ export async function runCli(
       targetOrigin,
       savedOrigin,
       account,
+      clientName: opts.clientName,
       allowInsecureHttp: opts.allowInsecureHttp,
       out,
       err,
@@ -2101,6 +2173,7 @@ export async function runCli(
       targetOrigin,
       savedOrigin,
       account,
+      clientName: opts.clientName,
       allowInsecureHttp: opts.allowInsecureHttp,
       out,
       err,

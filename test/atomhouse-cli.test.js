@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { unzipSync, zipSync } from 'fflate'
-import { credentialPath, parseZipEntries, runCli } from '../skill/scripts/atomhouse.mjs'
+import { credentialPath, detectAgentClientName, parseZipEntries, runCli } from '../skill/scripts/atomhouse.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -1464,4 +1464,23 @@ test('login includes ~10 minute expiry hint and claim defaults to wait_seconds: 
     else process.env.ATOMHOUSE_TOKEN = prevTok
     await rm(cfgDir, { recursive: true, force: true })
   }
+})
+
+test('detectAgentClientName identifies agents by override, env, path, and fallback', () => {
+  assert.equal(
+    detectAgentClientName({ explicitClient: 'CustomBot', env: { CLAUDECODE: '1' }, scriptPath: '/Users/u/.claude/skills/atomhouse/scripts/atomhouse.mjs' }),
+    'CustomBot',
+  )
+  assert.equal(
+    detectAgentClientName({ env: { ATOMHOUSE_CLIENT_NAME: 'MyAgent' }, scriptPath: '/tmp/atomhouse.mjs' }),
+    'MyAgent',
+  )
+  assert.equal(detectAgentClientName({ env: { CODEBUDDY_SESSION_ID: 's1' }, scriptPath: '/tmp/atomhouse.mjs' }), 'WorkBuddy')
+  assert.equal(detectAgentClientName({ env: { CLAUDECODE: '1' }, scriptPath: '/tmp/atomhouse.mjs' }), 'Claude Code')
+  assert.equal(detectAgentClientName({ env: { CODEX_THREAD_ID: 't1' }, scriptPath: '/tmp/atomhouse.mjs' }), 'Codex')
+  assert.equal(detectAgentClientName({ env: { CURSOR_AGENT: '1' }, scriptPath: '/tmp/atomhouse.mjs' }), 'Cursor')
+  assert.equal(detectAgentClientName({ env: { ANTIGRAVITY_SESSION_ID: 'a1' }, scriptPath: '/tmp/atomhouse.mjs' }), 'Antigravity')
+  assert.equal(detectAgentClientName({ env: {}, scriptPath: '/Users/u/.claude/skills/atomhouse/scripts/atomhouse.mjs' }), 'Claude Code')
+  assert.equal(detectAgentClientName({ env: {}, scriptPath: '/Users/u/.workbuddy/skills/atomhouse/scripts/atomhouse.mjs' }), 'WorkBuddy')
+  assert.equal(detectAgentClientName({ env: {}, scriptPath: '/tmp/atomhouse.mjs' }), 'AtomHouse CLI')
 })
