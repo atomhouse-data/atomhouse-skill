@@ -2,7 +2,7 @@
 
 Compatible with **Node 14+** (zero external dependencies; uses `fetch` on Node 18+ and built-in `http`/`https` on Node 14/16).
 
-Set `CLI` to the absolute path of this installation's `scripts/atomhouse.mjs`. Examples use a POSIX shell. For client-specific setup see [the task index](README.md).
+Set `CLI` to the absolute path of this installation's `scripts/atomhouse.mjs`. Examples use a POSIX shell. For client-specific setup see [the task index](../SKILL.md#choose-the-shortest-workflow).
 
 ## Scope & Safety Rules
 

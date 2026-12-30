@@ -47,7 +47,7 @@ This package holds no inventory of anyone's data — the agent asks the server a
 | `skill/SKILL.md` | the skill itself; the entry point an agent reads |
 | `skill/INSTALL.md` | the short connection guide, read before `SKILL.md` |
 | `skill/scripts/atomhouse.mjs` | standalone, zero-dependency AtomHouse CLI (Node 14+) bundled with every install |
-| [`skill/reference/`](skill/reference/README.md) | task index for on-demand guides |
+| [Task index](skill/SKILL.md#choose-the-shortest-workflow) | task index for on-demand guides |
 | `src/` | the installer CLI (`add`, `login`, `doctor`, `token`), resource CLI delegation, and the MCP client |
 | `test/` | `node --test`; the suite runs in CI before publishing |
 

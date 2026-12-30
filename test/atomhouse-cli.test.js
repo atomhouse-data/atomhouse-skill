@@ -376,8 +376,8 @@ test('build-zip.mjs packs SKILL.md, INSTALL.md, scripts/atomhouse.mjs, and refer
   assert.ok(!names.includes('atomhouse/reference/publishing.md'))
   assert.ok(!names.includes('atomhouse/reference/auth.md'))
   assert.ok(!names.includes('atomhouse/reference/pitfalls.md'))
-  const indexName = 'atomhouse/reference/README.md'
-  const index = Buffer.from(entries[indexName]).toString('utf8')
+  const main = Buffer.from(entries['atomhouse/SKILL.md']).toString('utf8')
+  const index = main.split('## Choose the shortest workflow')[1].split('\n## ')[0]
   const guides = names.filter(name => name.startsWith('atomhouse/reference/') && name.endsWith('.md'))
   for (const file of ['build.md', 'releases.md', 'realtime.md']) {
     assert.ok(guides.includes('atomhouse/reference/' + file), file)
@@ -398,7 +398,7 @@ test('build-zip.mjs packs SKILL.md, INSTALL.md, scripts/atomhouse.mjs, and refer
     for (const name of guides) {
       assert.equal(path.posix.dirname(name), 'atomhouse/reference')
       const file = path.posix.basename(name)
-      if (name !== indexName) assert.ok(index.includes('](' + file + ')') || index.includes('](' + file + '#'), file)
+      if (file !== 'README.md') assert.ok(index.includes('](reference/' + file + ')'), file)
       assert.deepEqual(await readFile(path.join(skillDir, 'reference', file)), Buffer.from(entries[name]))
     }
   } finally {
