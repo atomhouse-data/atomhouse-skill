@@ -1,10 +1,10 @@
 # Smart devices with AtomHouse
 
-Use one existing workspace and app. No mobile app, Web site or OAuth domain is required. An app manager enables pairing. The person with the device needs an active account, workspace membership and an app role. Pairing uses the AtomHouse console. Agent authorization at /auth/device is a separate flow.
+Use one existing workspace and app. No mobile app, Web site or OAuth domain is required. An app manager enables pairing. The person with the device needs an active account, workspace membership and an app role. Pairing uses the AtomHouse console. Agent authorization at /api/v1/auth/device is a separate flow.
 
 ## Configure and run a demo
 
-Open App settings → Connected platforms → Smart devices or use the management CLI on a trusted development machine.
+Set `CLI="<skill-dir>/scripts/atomhouse.mjs"`. Open App settings → Connected platforms → Smart devices or use the management CLI on a trusted development machine.
 
 ```sh
 node "$CLI" app iot get -w home -a lights
@@ -26,11 +26,11 @@ node "$CLI" app iot list -w home -a lights
 node "$CLI" app iot desired -w home -a lights --id DEVICE_ID --json '{"on":true}'
 ```
 
-The demo uses WebSocket snapshots and reconnects automatically. Add `--once` to sync over HTTPS with bounded retries and exit. The demo prints a lamp state change and reports it back. Use Ctrl+C to stop. Restart with the same arguments to reauthenticate. The demo keeps its key and device ID in ~/.atomhouse-lamp.json with mode 0600. Use a distinct --identity path per device. If pairing was interrupted before approval, retry with a fresh identity after the old request expires. If already bound, preserve the key until unpaired.
+The demo uses WebSocket snapshots and reconnects automatically. Add `--once` to sync over HTTPS with bounded retries and exit. The demo simulates a lamp in the terminal. It prints a state change and reports it back. Use Ctrl+C to stop. Restart with the same arguments to reauthenticate. The demo keeps its key and device ID in ~/.atomhouse-lamp.json with mode 0600. Use a distinct --identity path per device. If pairing was interrupted before approval, retry with a fresh identity after the old request expires. If already bound, preserve the key until unpaired.
 
 ## Firmware protocol
 
-Use the fixed API origin plus /api/v1. Verify TLS and avoid redirects. Use JSON and unpadded base64url for raw binary values. Keep the private key and device_code secret. Never put either in QR codes, URLs or logs.
+For the relative HTTPS routes below, prefix the fixed API origin and `/api/v1` once. The WSS route includes that prefix already. Verify TLS and avoid redirects. Use JSON and unpadded base64url for raw binary values. Keep the private key and device_code secret. Never put either in QR codes, URLs or logs.
 
 1. Generate a unique Ed25519 keypair locally. On ESP32/Arduino use a maintained Ed25519 implementation, protected persistent storage and an HTTPS client that validates the server certificate. Use a separate key for each device. A serial console can display the link and code during development.
 2. POST /workspaces/{ws}/apps/{app}/iot/pair with `{"name":"Lamp"}`. Store device_id with the key. Show verification_uri_complete as a QR plus user_code as text. Validate the link origin against the configured deployment. The pairing window is 600 seconds. The private device_code stays on the device.

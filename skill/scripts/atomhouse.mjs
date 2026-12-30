@@ -11,10 +11,10 @@ import { inflateRawSync } from 'zlib'
 
 const DEFAULT_BASE_URL = 'https://atomhouse.cn'
 
-const HELP = `atomhouse — AtomHouse CLI
+export const HELP = `atomhouse — AtomHouse CLI
 
 Auth:
-  node scripts/atomhouse.mjs connect      [--base-url URL] [--account NAME] [--client NAME] [--no-upgrade]
+  node scripts/atomhouse.mjs connect      [--full] [--base-url URL] [--account NAME] [--client NAME] [--no-upgrade]
   node scripts/atomhouse.mjs login        [--base-url URL] [--account NAME] [--client NAME]
   node scripts/atomhouse.mjs claim        <code> [--wait] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs whoami       [--full] [--no-upgrade] [--base-url URL] [--account NAME]
@@ -39,14 +39,14 @@ Resources:
 
 Run \`node scripts/atomhouse.mjs <resource> --help\` for resource-specific flags.
 Scope rules:
-  -w / --workspace  Optional everywhere (defaults to your default workspace; pass -w to switch)
+  -w / --workspace  Select workspace explicitly. REST requires -w for multiple workspaces without a default.
   -a / --app        Required for all in-app resources (app update/ai/access/role, table, sql, object, site, fn, release, showcase share/delete/media, integration)
                     Omitted for auth commands, workspace *, app create, showcase list, showcase get --slug, and blog *
 Required args use <...>; optional args use [...].
 Common flags: -w/--workspace SLUG, -a/--app SLUG, -s/--site SLUG, --json JSON, --data-file PATH, --base-url URL, --account NAME
 `
 
-const RESOURCE_HELP = {
+export const RESOURCE_HELP = {
   workspace: `workspace — Workspace commands
   workspace info [-w WS] [--app APP] [--full]      Show account & workspace summary (--full expands apps/tables)
   workspace query <sql> [-w WS]                    Read-only SQL across all apps in workspace
@@ -100,7 +100,7 @@ const RESOURCE_HELP = {
   site upload <remote-path> -a <app> [-s SITE] <--file PATH | --content TEXT> [--encoding E] [--release R]
   site upload --dir <dir> -a <app> [-s SITE] [--encoding E] [--release R]
   site download <remote-path> -a <app> [-s SITE] [--release R] [--encoding utf8|base64] [--out PATH]
-  site download --all -a <app> [-s SITE] [--release R] --out <dir>
+  site download --all -a <app> [-s SITE] --out <dir> (live only)
   site origins set <origin1,origin2> -a <app> [-s SITE]
   site origins clear -a <app> [-s SITE]
   site connection list -a <app> [-s SITE]
@@ -151,7 +151,7 @@ const RESOURCE_HELP = {
   integration conn discover <conn-id> -a <app>
   integration conn delete <conn-id> -a <app>
   integration task list -a <app>
-  integration task create -a <app> --name <name> --target <table > [--connection ID | --webhook] [--kind K] [--source '<json>'] [--write-mode upsert|insert_ignore|append] [--pk c1,c2] [--version-col COL] [--error-policy dead_letter|fail_fast] [--schedule '<json>'] [--mapping '<json>' | --mapping-file PATH] [--webhook-auth token|hmac_sha256] [--json/--data-file]
+  integration task create -a <app> --name <name> --target <table> (--kind K --connection ID | --webhook) [--source '<json>'] [--write-mode upsert|insert_ignore|append] [--pk c1,c2] [--version-col COL] [--error-policy dead_letter|fail_fast] [--schedule '<json>'] [--mapping '<json>' | --mapping-file PATH] [--webhook-auth token|hmac_sha256] [--json/--data-file]
   integration task update <task-id> -a <app> [--name <name>] [--target <table>] [--source '<json>'] [--write-mode M] [--pk c1,c2] [--version-col COL] [--error-policy P] [--schedule '<json>'] [--mapping '<json>' | --mapping-file PATH] [--json/--data-file]
   integration task enable <task-id> -a <app>
   integration task pause <task-id> -a <app>
@@ -346,7 +346,7 @@ function parseNumFlag(v, key) {
   return n
 }
 
-function parseFlags(argv) {
+export function parseFlags(argv) {
   const positionals = []
   const opts = { jsonFlag: undefined, wait: false, count: false, allowInsecureHttp: false }
   const valFlags = {
@@ -399,6 +399,7 @@ function parseFlags(argv) {
       return argv[++i]
     }
     if (a === '-h' || a === '--help') opts.help = true
+    else if (a === '--json' && positionals[0] === 'capabilities') opts.json = true
     else if (a === '--wait') opts.wait = true
     else if (a === '--all') opts.all = true
     else if (a === '--check') opts.check = true
@@ -421,7 +422,15 @@ function parseFlags(argv) {
     else if (key === '--requests-open') opts.requestsOpen = parseBool(take())
     else if (key === '--guest-ai') opts.guestAi = parseBool(take())
     else if (key === '--guest-functions') opts.guestFunctions = parseBool(take())
-    else if (valFlags[key]) opts[valFlags[key]] = take()
+    else if (valFlags[key]) {
+      const field = valFlags[key]
+      const value = take()
+      if (['workspace', 'app', 'site', 'release', 'fromRelease'].includes(field)) {
+        if (!value.trim() || value.startsWith('-') || value !== value.trim()) throw new Error(`${key} needs a valid target`)
+        if (opts[field] !== undefined && opts[field] !== value) throw new Error(`Conflicting ${field} targets`)
+      }
+      opts[field] = value
+    }
     else if (numFlags[key]) opts[numFlags[key]] = parseNumFlag(take(), key)
     else if (jsonFlags[key]) opts[jsonFlags[key]] = parseJsonArg(take(), key)
     else if (csvFlags[key]) opts[csvFlags[key]] = parseCsv(take())
@@ -647,6 +656,23 @@ function formatToolOutput(result) {
   return text || JSON.stringify(result, null, 2)
 }
 
+// Check before dispatch, including REST and directory operations that bypass resolveMcpCommand.
+function validateReleaseTarget([cmd, sub, action], opts) {
+  if (opts.fromRelease !== undefined && !(cmd === 'release' && sub === 'create')) {
+    throw new Error('--from-release is only supported by release create')
+  }
+  if (opts.release === undefined) return
+  if (typeof opts.release !== 'string' || !opts.release.trim()) throw new Error('Invalid release ID')
+  if (cmd === 'site' && sub === 'download' && opts.all) {
+    throw new Error('The site manifest is live only. Download individual draft paths with --release ID.')
+  }
+  if ((cmd === 'table' && sub !== 'model') || cmd === 'sql' ||
+      (cmd === 'app' && sub === 'ai' && ['get', 'set'].includes(action)) ||
+      (cmd === 'fn' && ['test', 'call', 'deploy', 'list'].includes(sub)) ||
+      (cmd === 'site' && ['upload', 'download'].includes(sub))) return
+  throw new Error('This command does not support draft data. No request sent. Check the target before operating on live.')
+}
+
 function withScope(baseArgs, opts) {
   const out = { ...baseArgs }
   if (opts.workspace && out.workspace === undefined) out.workspace = opts.workspace
@@ -660,12 +686,16 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
   const sub = positionals[1]
   const sub2 = positionals[2]
   const extra = await readExtraJson(opts, stdinStream)
-  const draftData = opts.release && (cmd === 'table' || cmd === 'sql' || (cmd === 'fn' && ['test', 'call'].includes(sub)))
-  if (opts.release && ((cmd === 'table' && sub === 'model') || (cmd === 'workspace' && sub === 'query') ||
-      (cmd === 'fn' && !['test', 'call', 'deploy', 'list'].includes(sub)))) {
-    throw new Error('This command does not support draft data.')
+  for (const field of ['workspace', 'app', 'site', 'release']) {
+    if (opts[field] !== undefined && extra?.[field] !== undefined && opts[field] !== extra[field]) {
+      throw new Error(`Conflicting ${field} targets in flags and JSON`)
+    }
   }
-  const merge = (obj) => withScope({ ...(Array.isArray(extra) ? {} : extra), ...obj, ...(draftData ? { release: opts.release } : {}) }, opts)
+  if (cmd !== 'release' && extra?.release !== undefined) validateReleaseTarget(positionals, extra)
+  if (cmd === 'release' && sub2 && extra?.release !== undefined && sub2 !== extra.release) {
+    throw new Error('Conflicting release targets')
+  }
+  const merge = (obj) => withScope({ ...(Array.isArray(extra) ? {} : extra), ...obj, ...(opts.release ? { release: opts.release } : {}) }, opts)
 
   if (cmd === 'whoami') {
     return {
@@ -751,13 +781,12 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
     }
     if (sub === 'ai') {
       const app = requireVal(opts.app || extra.app, '--app')
-      if (sub2 === 'get') return { tool: 'get_app_ai_config', args: merge({ app, ...(opts.release ? { release: opts.release } : {}) }) }
+      if (sub2 === 'get') return { tool: 'get_app_ai_config', args: merge({ app }) }
       if (sub2 === 'set') {
         return {
           tool: 'set_app_ai_config',
           args: merge({
             app,
-            ...(opts.release ? { release: opts.release } : {}),
             ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
             ...(opts.model !== undefined ? { model: opts.model } : {}),
             ...(opts.builtinTools !== undefined ? { builtin_tools: parseCsv(opts.builtinTools) } : {}),
@@ -1003,7 +1032,6 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
           app,
           path: remotePath,
           ...contentArgs,
-          ...(opts.release ? { release: opts.release } : {}),
         }),
       }
     }
@@ -1015,7 +1043,6 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
         args: merge({
           app,
           path: remotePath,
-          ...(opts.release ? { release: opts.release } : {}),
           ...(enc ? { encoding: enc } : {}),
         }),
       }
@@ -1096,7 +1123,7 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
       throw new Error('usage: fn task <start <name> -a <app> | status <task-id> [-w WS]>')
     }
     const app = requireVal(opts.app || extra.app, '--app')
-    if (sub === 'list') return { tool: 'list_functions', args: merge({ app, ...(opts.release ? { release: opts.release } : {}) }) }
+    if (sub === 'list') return { tool: 'list_functions', args: merge({ app }) }
     if (sub === 'deploy') {
       const name = requireVal(sub2 || extra.name, '<name>')
       const source = opts.file ? await readFile(path.resolve(opts.file), 'utf8') : (opts.source ?? requireVal(extra.source, '--file <js-file> or --source'))
@@ -1110,7 +1137,6 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
           ...(opts.method ? { method: String(opts.method).toLowerCase() } : {}),
           ...(opts.timeoutMs !== undefined ? { timeout_ms: opts.timeoutMs } : {}),
           ...(opts.aiToolFlag !== undefined ? { ai_tool: opts.aiToolFlag } : {}),
-          ...(opts.release ? { release: opts.release } : {}),
         }),
       }
     }
@@ -1432,6 +1458,30 @@ async function readInstalledVersion(dir) {
   }
 }
 
+// Inspect only known skill roots. A shared symlink is one install, not two.
+async function otherSkillCopies(active) {
+  const roots = new Set([path.dirname(active)])
+  for (const [variable, dir] of [
+    ['CODEX_HOME', '.codex'], ['CLAUDE_CONFIG_DIR', '.claude'], ['WORKBUDDY_HOME', '.workbuddy'],
+    ['CURSOR_HOME', '.cursor'], ['ANTIGRAVITY_HOME', '.gemini/config'], ['DSH_HOME', '.dsh'],
+  ]) roots.add(path.join(process.env[variable] || path.join(homedir(), dir), 'skills'))
+  for (const root of [homedir(), process.cwd()]) roots.add(path.join(root, '.agents', 'skills'))
+  roots.add(path.resolve('.claude', 'skills'))
+  const seen = new Set([existsSync(active) ? realpathSync(active) : active])
+  const copies = []
+  for (const root of roots) {
+    for (const name of await readdir(root).catch(() => [])) {
+      if (name !== 'atomhouse' && !name.startsWith('atomhouse__')) continue
+      let dir
+      try { dir = realpathSync(path.join(root, name)) } catch { continue }
+      if (seen.has(dir) || !existsSync(path.join(dir, 'SKILL.md'))) continue
+      seen.add(dir)
+      copies.push({ dir, version: await readInstalledVersion(dir) || null })
+    }
+  }
+  return copies
+}
+
 function isDevSourceCheckout(dir) {
   if (process.env.ATOMHOUSE_SKILL_DIR) return false
   const parent = path.resolve(dir, '..')
@@ -1544,6 +1594,10 @@ async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false 
     throw new Error('skill archive is missing SKILL.md or scripts/atomhouse.mjs')
   }
   const to = parseSkillVersion(byPath.get('SKILL.md').toString('utf8'))
+  if (!to) throw new Error('Downloaded skill has no version')
+  if (!force && from && !versionIsNewer(to, from)) {
+    throw new Error(`Downloaded skill ${to} is not newer than ${from}. Check the server archive.`)
+  }
   const resolvedBase = path.resolve(targetDir)
   const stageDir = path.join(resolvedBase, `.upgrade-stage-${process.pid}`)
   const removed = []
@@ -1728,7 +1782,7 @@ async function resolveWorkspaceForRest(fetchImpl, baseUrl, token, explicitWs) {
     headers: { authorization: `Bearer ${token}` },
   })
   if (Array.isArray(list) && list.length > 0) {
-    const def = list.find((w) => w && (w.is_default || w.role === 'owner')) || list[0]
+    const def = list.length === 1 ? list[0] : list.find(w => w?.is_default)
     if (def?.slug) return def.slug
   }
   throw new Error('could not determine default workspace; pass -w / --workspace <slug>')
@@ -1899,6 +1953,11 @@ async function runIntegrationCommand(positionals, opts, stdin, { fetchImpl, base
       }
       requireVal(body.name, '--name')
       requireVal(body.target_table, '--target')
+      requireVal(body.kind, '--kind (use the connection kind for pull tasks, or --webhook)')
+      if (body.kind !== 'webhook') requireVal(body.connection_id, '--connection')
+      if ((opts.webhook && body.kind !== 'webhook') || (body.kind === 'webhook' && body.connection_id)) {
+        throw new Error('Choose a pull connection with --kind or an inbound --webhook, not both.')
+      }
       out(JSON.stringify(await apiReq('POST', '/tasks', body), null, 2))
       return 0
     }
@@ -2092,6 +2151,7 @@ export async function runCli(
     return 0
   }
 
+  validateReleaseTarget(positionals, opts)
   const account = opts.account || 'default'
   const { baseUrl, targetOrigin, savedOrigin } = await resolveBaseUrl({
     baseUrl: opts.baseUrl,
@@ -2241,11 +2301,7 @@ export async function runCli(
   }
 
   if (cmd === 'upgrade') {
-    if (opts.baseUrl && savedOrigin && savedOrigin !== targetOrigin) {
-      await removeToken({ account })
-      await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp)
-      err(`Switched account "${account}" from ${savedOrigin} to ${targetOrigin} (cleared previous token).`)
-    }
+    // Public package requests must never switch or log out a signed-in account.
     const installed = await readInstalledVersion(targetSkillDir)
     let latest = null
     try {
@@ -2256,6 +2312,7 @@ export async function runCli(
     }
     const updateAvailable = Boolean(latest && (!installed || versionIsNewer(latest, installed)))
     if (opts.check) {
+      if (!latest) throw new Error('Cannot verify the server skill version. Check the origin and run doctor.')
       out(JSON.stringify({ base_url: baseUrl, installed: installed || null, latest, update_available: updateAvailable }, null, 2))
       return 0
     }
@@ -2316,6 +2373,10 @@ export async function runCli(
       node_version: process.versions?.node || null,
       skill_version: installedVersion || null,
       skill_dir: targetSkillDir,
+      other_installations: await otherSkillCopies(targetSkillDir),
+      auto_upgrade_enabled: !isDevSourceCheckout(targetSkillDir) && process.env.ATOMHOUSE_NO_AUTO_UPGRADE !== '1',
+      proxy_configured: Boolean(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy),
+      node_use_env_proxy: process.env.NODE_USE_ENV_PROXY === '1',
       base_url: baseUrl,
       account,
       token_present: Boolean(existingToken),
@@ -2356,6 +2417,7 @@ export async function runCli(
 
   if (cmd === 'site' && positionals[1] === 'upload' && opts.dir) {
     const app = requireVal(opts.app, '--app')
+    if (opts.jsonFlag !== undefined || opts.dataFile) throw new Error('Use explicit target flags for directory uploads, not JSON.')
     const srcDir = path.resolve(opts.dir)
     const files = await collectDirFiles(srcDir)
     if (files.length === 0) {
@@ -2376,6 +2438,7 @@ export async function runCli(
           ? Buffer.from(contentArgs.content, 'base64').byteLength
           : Buffer.byteLength(contentArgs.content, 'utf8')
         await mcpCall(fetchImpl, baseUrl, token, 'upload_site_file', {
+          ...(opts.workspace ? { workspace: opts.workspace } : {}),
           app,
           ...(opts.site ? { site: opts.site } : {}),
           path: f.rel,
@@ -2389,6 +2452,8 @@ export async function runCli(
     await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
     out(JSON.stringify({
       app,
+      workspace: opts.workspace,
+      release: opts.release,
       ...(opts.site ? { site: opts.site } : {}),
       dir: srcDir,
       uploaded: uploaded.length,
@@ -2400,12 +2465,15 @@ export async function runCli(
 
   if (cmd === 'site' && positionals[1] === 'download' && opts.all) {
     const app = requireVal(opts.app, '--app')
+    if (opts.jsonFlag !== undefined || opts.dataFile) throw new Error('Use explicit target flags for directory downloads, not JSON.')
     const outDir = path.resolve(requireVal(opts.outFile, '--out <dir>'))
     const statusRes = await mcpCall(fetchImpl, baseUrl, token, 'site_status', {
+      ...(opts.workspace ? { workspace: opts.workspace } : {}),
       app,
       ...(opts.site ? { site: opts.site } : {}),
     })
     const sites = Array.isArray(statusRes?.structuredContent?.sites) ? statusRes.structuredContent.sites : []
+    if (!opts.site && sites.length > 1) throw new Error('Multiple sites found. Select one with -s SITE.')
     const targetSite = opts.site ? sites.find((s) => s.slug === opts.site) : sites[0]
     if (!targetSite) throw new Error(opts.site ? `site "${opts.site}" not found` : `no published site found in app "${app}"`)
     const files = Array.isArray(targetSite.files) ? targetSite.files : []
@@ -2417,10 +2485,10 @@ export async function runCli(
         throw new Error(`unsafe site file path: ${rel}`)
       }
       const fileRes = await mcpCall(fetchImpl, baseUrl, token, 'get_site_file', {
+        ...(opts.workspace ? { workspace: opts.workspace } : {}),
         app,
         site: targetSite.slug,
         path: rel,
-        ...(opts.release ? { release: opts.release } : {}),
       })
       const buf = decodeStructuredBytes(fileRes)
       const dest = path.resolve(outDir, rel)
@@ -2431,7 +2499,7 @@ export async function runCli(
       await writeFile(dest, buf)
       saved.push({ path: rel, bytes: buf.byteLength })
     }
-    out(JSON.stringify({ site: targetSite.slug, dir: outDir, files: saved }, null, 2))
+    out(JSON.stringify({ workspace: opts.workspace, app, site: targetSite.slug, dir: outDir, files: saved }, null, 2))
     return 0
   }
 

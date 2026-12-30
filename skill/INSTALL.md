@@ -11,18 +11,40 @@ On Windows, use `Invoke-WebRequest` for `CRYPT_E_REVOCATION_OFFLINE`. Keep TLS v
 | Antigravity | `~/.gemini/config/skills/atomhouse` | Project scope: `./.agents/skills/atomhouse`; if using a separate skill registry, refresh it after installing or upgrading |
 | Codex | `~/.codex/skills/atomhouse` | Project scope: `./.agents/skills/atomhouse` |
 | Cursor | `~/.cursor/skills/atomhouse` | Project scope: `./.agents/skills/atomhouse` |
-| WorkBuddy | `~/.workbuddy/skills/atomhouse` | If `atomhouse__*` (e.g. SkillHub) already exists, overwrite in place or remove the old copy first |
+| WorkBuddy | `~/.workbuddy/skills/atomhouse` | If `atomhouse__*` (e.g. SkillHub) already exists, update the active copy in place |
 | Other agents | `<skills-dir>/atomhouse` | Unzip so `SKILL.md` sits directly under `atomhouse/` |
 
-> **Avoid duplicate installs:** run `ls "<skills-dir>"` before unzipping. If `atomhouse` or `atomhouse__*` already exists, remove the old copy or update it in place with `upgrade` — do not keep two folders with `name: atomhouse`.
+> **Avoid duplicate installs:** run `ls "<skills-dir>"` before unzipping. If `atomhouse` or `atomhouse__*` already exists, identify the active directory and update it in place — do not keep two folders with `name: atomhouse`.
 
 ```bash
-mkdir -p "<skills-dir>"
-curl -fsSL "<BASE_URL>/api/v1/skill.zip" -o /tmp/atomhouse-skill.zip
-unzip -oq /tmp/atomhouse-skill.zip -d "<skills-dir>"
+# Fresh installation only. Replace the directory and origin with the selected values.
+SKILLS_DIR="<skills-dir>"
+BASE_URL="https://atomhouse.cn"
+mkdir -p "$SKILLS_DIR" &&
+  archive=$(mktemp) &&
+  curl -fsSL "$BASE_URL/api/v1/skill.zip" -o "$archive" &&
+  unzip -nq "$archive" -d "$SKILLS_DIR" &&
+  rm -f "$archive"
 ```
 
-**Node 18+ shortcut** (replace `codex` with your target)
+For a **new installation on Windows**, set `$SkillsDir` to the parent directory for the selected Agent. For example, WorkBuddy uses `$SkillsDir = Join-Path $HOME '.workbuddy/skills'`. Check for an existing installation first.
+
+```powershell
+$BaseUrl = 'https://atomhouse.cn'
+$Archive = Join-Path ([IO.Path]::GetTempPath()) ("atomhouse-" + [guid]::NewGuid() + ".zip")
+try {
+  Invoke-WebRequest -Uri "$BaseUrl/api/v1/skill.zip" -OutFile $Archive -ErrorAction Stop
+  Expand-Archive -LiteralPath $Archive -DestinationPath $SkillsDir -ErrorAction Stop
+} finally {
+  Remove-Item -LiteralPath $Archive -ErrorAction SilentlyContinue
+}
+$CLI = Join-Path $SkillsDir 'atomhouse/scripts/atomhouse.mjs'
+node $CLI connect --base-url $BaseUrl
+```
+
+If this command returns a link, follow the authorization step below and stop. Do not run connect a second time.
+
+**Alternative Node 18+ shortcut for a new installation** (replace `codex` with your target)
 ```bash
 npx -y atomhouse-skill add --target codex --base-url https://atomhouse.cn --connect
 ```
@@ -33,7 +55,9 @@ Use Node 14+ for the CLI. If unavailable, follow [reference/mcp-fallback.md](ref
 For headless use, supply `ATOMHOUSE_TOKEN` and optionally `ATOMHOUSE_BASE_URL` through the environment.
 Set `CLI="<skill-dir>/scripts/atomhouse.mjs"` and run `node "$CLI" connect --base-url https://atomhouse.cn`.
 Use your deployment origin in both commands. The CLI uses Node built-ins and stores local credentials under `~/.atomhouse_cfg/` with mode 0600.
-If connected, report `account.email` and `workspaces`. Offer “Build an app” or “Query existing data”.
+A signed-in `connect`, `whoami` or `workspace info` may install an update offered by the instance. To keep the current version, pass `--no-upgrade` or set `ATOMHOUSE_NO_AUTO_UPGRADE=1`. On network failures see [proxy and installation checks](reference/troubleshooting.md) before retrying authorization.
+
+If connected, confirm the active account and relevant workspace. Continue the requested task. Offer “Build an app” or “Query existing data” only for an installation-only request.
 
 ## Authorize when prompted
 
@@ -45,8 +69,8 @@ If connected, report `account.email` and `workspaces`. Offer “Build an app” 
 
 In English use “Open AtomHouse authorization” and ask for “Approved”. In plain text put the full URL on its own line.
 Wait for confirmation without opening a browser, polling or requesting another code.
-Only after confirmation, run `node "$CLI" claim <USER-CODE>` once from the same IP and account.
+Preserve the original `--account` and deployment if selected. Set USER_CODE to the displayed public code. Only after confirmation, run `node "$CLI" claim "$USER_CODE"` once from the same IP and account.
 The summary includes workspace info. If pending, resend the same link and wait. A local timeout does not mean expiry.
 Stop on denial. If consumed, check `node "$CLI" whoami`. Only request a new code after confirmed expiry or an explicit request.
 
-Run `node "$CLI" upgrade --check` then `node "$CLI" upgrade` in place. Refresh the agent’s skill registry if applicable.
+For a requested update, use `node "$CLI" upgrade --check` first. If newer, run `node "$CLI" upgrade` in place. Refresh the agent’s skill registry if applicable.

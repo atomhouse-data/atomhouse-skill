@@ -12,9 +12,9 @@ Read this only when publishing, editing, or browsing technical articles in `/blo
 
 ## Recommended Workflow
 
-1. Upload any images or demo videos first using `blog media add --file ...` (MCP tool `upload_blog_media`).
+1. Confirm the intended audience. Check that the user has approved the text and media for sharing. Remove secrets, private records and identifying screenshots. Upload any images or demo videos first using `blog media add --file ...` (MCP tool `upload_blog_media`).
 2. Copy the returned `markdown` snippet (`![filename](/api/v1/blog/media/...)`) into your article Markdown file.
-3. Publish or save as a draft with `blog create --title "..." --content-file ./article.md`.
+3. Prepare a draft with `--status draft`. Publish only when requested. Check the returned status and URL before describing the article as public.
 
 ## CLI Commands
 
@@ -25,22 +25,22 @@ CLI="<skill-dir>/scripts/atomhouse.mjs"
 node "$CLI" blog media add --file ./architecture.png --name "architecture.png"
 node "$CLI" blog media add --file ./demo.mp4
 
-# Create a new blog post (published or draft)
+# Create a draft. Use the actual uploaded cover URL or omit --cover.
 node "$CLI" blog create --title "Building Fast Analytics with DuckDB" \
   --summary "Practical patterns for sub-second browser queries." \
   --category tech --tags duckdb,rust,analytics \
   --cover "/api/v1/blog/media/<user>/<key>.png" \
-  --content-file ./article.md --status published
+  --content-file ./article.md --status draft
 
-# Update an existing post by slug or id (omitted fields stay unchanged)
+# Example of an explicitly approved publication. Verify the draft slug first.
 node "$CLI" blog update --slug building-fast-analytics-xxxxxx \
   --content-file ./article-v2.md --status published
 
 # Browse or inspect blog posts
 node "$CLI" blog list --category tech --order hot --limit 10
 node "$CLI" blog list --mine
-node "$CLI" blog get --slug <post-slug>
+node "$CLI" blog get --slug "$POST_SLUG"
 
 # Delete a post and its uploaded media
-node "$CLI" blog delete --slug <post-slug>
+node "$CLI" blog delete --slug "$POST_SLUG"
 ```

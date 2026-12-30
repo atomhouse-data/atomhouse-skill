@@ -1,3 +1,5 @@
+import './check-versions.mjs'
+import { checkSkill } from './check-skill.mjs'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,6 +27,7 @@ async function collectFiles(dir, prefix = 'atomhouse') {
 }
 
 const files = await collectFiles(skillDir, 'atomhouse')
+checkSkill(files)
 const zipped = zipSync(files, { level: 6 })
 await mkdir(outDir, { recursive: true })
 await writeFile(outFile, zipped)

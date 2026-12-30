@@ -47,7 +47,7 @@ This package holds no inventory of anyone's data — the agent asks the server a
 | `skill/SKILL.md` | the skill itself; the entry point an agent reads |
 | `skill/INSTALL.md` | the short connection guide, read before `SKILL.md` |
 | `skill/scripts/atomhouse.mjs` | standalone, zero-dependency AtomHouse CLI (Node 14+) bundled with every install |
-| `skill/reference/` | lazily-read detail: `cli.md`, data, functions, hosting, access, AI, MCP fallback |
+| [`skill/reference/`](skill/reference/README.md) | task index for on-demand guides |
 | `src/` | the installer CLI (`add`, `login`, `doctor`, `token`), resource CLI delegation, and the MCP client |
 | `test/` | `node --test`; the suite runs in CI before publishing |
 
@@ -159,11 +159,20 @@ This checks that the skill files are installed, that the selected AtomHouse endp
 answers, and — if `ATOMHOUSE_TOKEN` is set — that the token is accepted. It
 never prints the token.
 
+For diagnostics in a running agent, use its installed script:
+
+```sh
+node "<skill-dir>/scripts/atomhouse.mjs" doctor
+node "<skill-dir>/scripts/atomhouse.mjs" upgrade --check
+```
+
+The script reports the current directory, version, other installations and proxy environment flags. A signed-in `connect`, `whoami` or `workspace info` may install a server-provided update. Use `--no-upgrade` or `ATOMHOUSE_NO_AUTO_UPGRADE=1` to disable automatic installation. See [troubleshooting](skill/reference/troubleshooting.md).
+
 ## Authentication
 
 In a terminal, login waits for browser approval. With captured output it returns
 immediately so an agent can send the link in chat, end the turn and run
-`npx atomhouse-skill claim <USER-CODE>` after confirmation. Use `login --wait`
+`npx atomhouse-skill claim "$USER_CODE"` after confirmation. Use `login --wait`
 only for a terminal workflow that streams output to the person approving.
 
 The skill explains the device-flow login. The token is a bearer credential;
@@ -201,7 +210,7 @@ Tokens are not stored in the skill directory. Use a secret store when possible, 
 
 ```bash
 # Store a token in ~/.atomhouse_cfg/credentials/<account>.token, mode 600
-ATOMHOUSE_TOKEN=... npx atomhouse-skill token set --account me@example.com
+printf '%s' "$TOKEN" | npx atomhouse-skill token set --account me@example.com
 
 npx atomhouse-skill token path --account me@example.com
 npx atomhouse-skill token clear --account me@example.com
@@ -250,7 +259,7 @@ npx atomhouse-skill fn trigger create digest -a notes --kind calendar --at 09:00
 npx atomhouse-skill release create -a notes --note "v1"
 ```
 
-Run `npx atomhouse-skill <resource> --help` for flags and subcommands, or see [skill/reference/cli.md](skill/reference/cli.md) for the full reference (including `capabilities` and `upgrade` on `scripts/atomhouse.mjs`).
+Run `npx atomhouse-skill <resource> --help` for flags and subcommands, or see [skill/reference/cli.md](skill/reference/cli.md) for common examples (including `capabilities` and `upgrade` on `scripts/atomhouse.mjs`).
 
 ## Use the MCP client from JavaScript
 

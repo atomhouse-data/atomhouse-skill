@@ -9,12 +9,12 @@ For iOS, Android, Flutter and React Native use [mobile-app.md](mobile-app.md) fo
 
 ## 1. Same-Origin Browser Calls (Published AtomHouse Sites)
 
-Always use relative paths under `BASE = "/api/v1/workspaces/{ws}/apps/{app}"` (**without** `/api`; note that `app create`'s `api_url` ends in `/api` for schema discovery — never use it as `BASE` or requests will 404). Never hardcode a hostname like `http://localhost:...` or `https://atomhouse.cn`, so the site works on any custom domain too.
+Always use relative paths under `BASE = "/api/v1/workspaces/{ws}/apps/{app}"` (without a **trailing** `/api`; note that `app create`'s `api_url` ends in `/api` for schema discovery — never use it as `BASE` or requests will 404). Never hardcode a hostname like `http://localhost:...` or `https://atomhouse.cn`, so the site works on any custom domain too.
 
-### Session Cookie & CSRF Helper (Mandatory)
+### Session cookies and CSRF for browser sessions
 
-- Pass `credentials: 'include'` on **every** `fetch()`.
-- Send `x-csrf-token` on **every** write (`POST`, `PATCH`, `DELETE`). **Never** use a naive regex like `/[^=]*_csrf=/`: when multiple AtomHouse instances share a host, `document.cookie` holds multiple CSRF cookies and guessing picks a dead one (`CSRF token mismatch`).
+- Use `credentials: 'include'` for session requests. For deliberately anonymous calls see the guest example below.
+- Send `x-csrf-token` on every cookie-authenticated write (`POST`, `PATCH`, `DELETE`). **Never** use a naive regex like `/[^=]*_csrf=/`: when multiple AtomHouse instances share a host, `document.cookie` holds multiple CSRF cookies and guessing picks a dead one (`CSRF token mismatch`).
 - Use `GET /tables/{table}/rows` for reads and filtering so searches need no CSRF header.
 
 ```js
@@ -26,25 +26,18 @@ function readCookie(name) {
 }
 
 function csrfToken() {
-  let remembered = ''
-  try { remembered = localStorage.getItem('atomhouse_csrf_name') || '' } catch {}
-  if (remembered) {
-    const v = readCookie(remembered)
-    if (v) return v
-  }
-  const exact = readCookie(`atomhouse_csrf__${APP}`) || readCookie('atomhouse_csrf')
-  if (exact) return exact
-  const candidates = document.cookie
-    .split('; ')
-    .map((c) => c.split('=')[0])
-    .filter((n) => n.includes('atomhouse_csrf'))
-    .sort((a, b) => a.length - b.length)
-  return candidates.length ? readCookie(candidates[0]) : ''
+  // Set the exact configured prefix when several instances share this host.
+  const prefix = ''
+  const scoped = readCookie(`${prefix}atomhouse_csrf__${APP}`)
+  const token = scoped || readCookie(`${prefix}atomhouse_csrf`)
+  if (!token) throw new Error('Missing CSRF cookie. Check the session and instance prefix.')
+  return token
 }
 
 const rowsToObjects = ({ columns, rows }) =>
   rows.map((r) => Object.fromEntries(columns.map((c, i) => [typeof c === 'string' ? c : c.name, r[i]])))
 
+// JSON endpoints only. Read downloads with response.blob() or response.text().
 async function api(path, { method = 'GET', body, headers = {} } = {}) {
   const isWrite = method !== 'GET' && method !== 'HEAD'
   const init = { method, credentials: 'include', headers: { ...headers } }
@@ -56,7 +49,13 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
     init.body = body
   }
   const res = await fetch(`${BASE}${path}`, init)
-  if (!res.ok) throw new Error(await res.text())
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null)
+    const error = new Error(detail?.error?.message || `HTTP ${res.status}`)
+    error.status = res.status
+    throw error
+  }
+  if (res.status === 204) return null
   return res.json()
 }
 ```
@@ -67,7 +66,7 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 - **Hosted AtomHouse Cloud**:
   - Normal sites sign visitors in through the platform gate automatically. **Do not** build a password login/registration form in the page, and do not call `/auth/login` or `/auth/register`.
   - **Public-access sites** needing user identity:
-    - On subdomain or custom-domain sites (`*.atomhouse.cn` / custom host): redirect to `/api/v1/site-auth?return=${encodeURIComponent(location.href)}` (or `https://<api-origin>/api/v1/site-auth?...`).
+    - On subdomain or custom-domain sites use the deployment’s site sign-in URL with an encoded return URL, e.g. `https://<api-origin>/api/v1/site-auth?return=${encodeURIComponent(location.href)}`.
     - On self-hosted path-based sites (`/s/{ws}/{site}/` sharing the console origin): `/api/v1/site-auth` looks up sites by host and will return "site not found"; redirect unauthenticated users to `/app/#/login` (or `${location.origin}/app/#/login`) instead. Note: sharing the console origin can cause multi-instance cookie collisions; configure `site_origin` on self-hosted deployments for isolated site domains and `/api/v1/site-auth` support.
 - **Logout**: `fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': csrfToken() } })`, then `location.reload()` (never leave app UI on screen after logout).
 
@@ -77,12 +76,16 @@ When an app defines a role named `guest` (`node "$CLI" app role set guest -a <ap
 
 ```js
 // Public read & write-only form submission (no cookie or x-csrf-token required when `guest` role exists)
-const posts = rowsToObjects(await fetch(`${BASE}/tables/posts/rows?limit=20`).then((r) => r.json()))
-await fetch(`${BASE}/tables/leads/rows`, {
+const list = await fetch(`${BASE}/tables/posts/rows?limit=20`, { credentials: 'omit' })
+if (!list.ok) throw new Error(`Guest read failed (${list.status})`)
+const posts = rowsToObjects(await list.json())
+const submitted = await fetch(`${BASE}/tables/leads/rows`, {
   method: 'POST',
+  credentials: 'omit',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ values: { name: 'Ada', message: 'Hello' } }),
 })
+if (!submitted.ok) throw new Error(`Submission failed (${submitted.status})`)
 ```
 
 ### App Endpoints (Relative to `BASE`)
@@ -102,9 +105,10 @@ await fetch(`${BASE}/tables/leads/rows`, {
 | `GET` | `/objects/{key}` | — | stored file (ACL-checked: `app`/`private`/`users`/`roles`) |
 | `POST` | `/objects?key={key}&visibility={app\|private\|users\|roles}` | multipart `FormData` (`file`), optional `&allowed_users=u1,u2&allowed_roles=r1` | `{key, size, owner_id, visibility, allowed_users, allowed_roles, url}` |
 | `PATCH` | `/objects/{key}` | `{"visibility":"users","allowed_users":[...],"allowed_roles":[...]}` | updated object metadata & ACL |
-| `POST` | `/ai` | AI chat payload | assistant reply / stream |
+| `POST` | `/ai` | AI chat payload | JSON completion with `text` and `usage` (see [AI](ai.md)) |
 
-- **Filter operators** (`?filter=col:op:val`, comma-separated or repeated): `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts_with`, `in` (`a|b`), `not_in` (`a|b`), `is_null`, `is_not_null`.
+- `row_count` counts returned rows. Use `count=true` and read `total` for the matching total on a paged table read.
+- **Filter operators** (`?filter=col:op:val`, comma-separated conditions in a single filter parameter): `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts_with`, `in` (`a|b`), `not_in` (`a|b`), `is_null`, `is_not_null`.
 - **IMPORTANT — `rows` is a 2D positional array and `columns` is `[{name, type_name}]`**: `GET /tables/{table}/rows` and `POST /query` return `{ columns: [{name:"id", type_name:"BIGINT"}, ...], rows: [[1, "Hello"]] }`. Convert with `typeof c === 'string' ? c : c.name` before reading `row.title`:
   ```js
   const rowsToObjects = ({ columns, rows }) =>
@@ -113,41 +117,16 @@ await fetch(`${BASE}/tables/leads/rows`, {
 
 ### Live Updates over WebSocket
 
-```js
-const ws = new WebSocket(
-  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/workspaces/${WS}/apps/${APP}/realtime`
-)
-ws.onopen = () => ws.send(JSON.stringify({ op: 'subscribe', app: APP, table: 'messages', filter: { room_id: 7 } }))
-// Server sends: {op:'subscribed',subscription}, {op:'snapshot',rows}, {op:'change',event:{event_id,table,event,before,after}}
-// Deduplicate by event_id; re-fetch snapshot on reconnect. Tables with row/column policies cannot subscribe.
-```
+See [table subscriptions and reconnects](realtime.md#live-updates-over-websocket). Keep row and column policies intact when subscriptions are unavailable.
 
 ### High-Frequency Realtime Rooms (Games / Collaboration)
 
-For 10-60Hz multiplayer state (player positions, inputs, cursors, live reactions) **do not write every frame to DuckDB**. Use in-memory rooms on the same WebSocket connection and only persist match results / leaderboards via REST or `fn`:
-
-```js
-// 1. Join an ephemeral room (room name: 1-64 chars [A-Za-z0-9_:-])
-ws.send(JSON.stringify({ op: 'room_join', app: APP, room: 'match-42', meta: { name: 'Alice' } }))
-// -> { op: 'room_joined', room, self, host_id, members, state, version }
-// Other members receive: { op: 'room_presence', room, action: 'join'|'leave', member, host_id, count }
-
-// 2. Broadcast high-frequency frames (no DB write; payload <= 4 KB, 60 msg/s sustained, 120 burst)
-ws.send(JSON.stringify({ op: 'room_broadcast', room: 'match-42', event: 'pos', payload: { x: 120, y: 80 } }))
-// Other members receive (pass include_self: true to echo): { op: 'room_message', room, event, from, user_id, payload, ts }
-
-// 3. Patch shared ephemeral room state (<= 32 KB; null deletes key; pass replace: true to overwrite)
-ws.send(JSON.stringify({ op: 'room_state', room: 'match-42', patch: { phase: 'playing', countdown: 30 } }))
-// All members receive: { op: 'room_state', room, from, patch, replace, state, version }
-
-// 4. Leave explicitly (also auto-cleaned on socket disconnect with automatic host failover)
-ws.send(JSON.stringify({ op: 'room_leave', room: 'match-42' }))
-```
+See [room messages and shared state](realtime.md#high-frequency-realtime-rooms-games--collaboration).
 
 ### Browser CSP & Asset Bundling Rules
 
 - **No external CDNs**: CSP blocks `unpkg.com`, `cdn.jsdelivr.net`, `fonts.googleapis.com`, and external `<img>` URLs. Bundle scripts/styles/fonts locally and upload via `site upload` (use inline SVG or `data:` for icons).
-- **File size & cache**: max **8 MiB** per uploaded file (base64 expands by ~33%). Sites serve `cache-control: public, no-cache, must-revalidate` with ETag — never append `?v=` cache-busters.
+- **File size & cache**: max **8 MiB** per uploaded file (base64 expands by ~33%). Respect the returned Cache-Control and ETag headers. Responses may be private or uncached.
 - **External `fetch()` from the browser**: blocked by default unless allowlisted via `site origins set` (for public APIs) or proxied via a JS function (`site connection set` + `atomhouse.http.request`).
 
 ## 2. External Server-to-Server Runtime Calls
@@ -160,25 +139,13 @@ When an external backend or cron script outside the browser calls your app at ru
 
 ### WeChat Mini Program (`wx.login()` -> App-Scoped Bearer Token)
 
-When building a native WeChat Mini Program (after configuring AppID + AppSecret in App Settings):
+Use the [Mini Program helper](wechat-miniprogram.md#5-standard-client-helper-utilsatomhousejs). Its PREFIX already contains the origin and app path. It handles the login code exchange, session storage and one retry after HTTP 401. Verify approval before using protected resources.
 
 ```js
-// 1. Exchange wx.login() code for an app-scoped Bearer token (no cookie or CSRF needed)
-const { code } = await wx.login()
-const loginRes = await new Promise((resolve, reject) => {
-  wx.request({
-    url: `${BASE}/api/v1/workspaces/${WS}/apps/${APP}/auth/wechat-mini`,
-    method: 'POST',
-    data: { code },
-    success: (r) => resolve(r.data),
-    fail: reject,
-  })
-})
-const token = loginRes.token // store in wx.setStorageSync('ah_token', token)
-
-// 2. Call REST / uploadFile / connectSocket with Authorization: Bearer <token>
-wx.request({
-  url: `${BASE}/api/v1/workspaces/${WS}/apps/${APP}/tables/items/rows`,
-  header: { Authorization: `Bearer ${token}` },
-})
+const { api, rowsToObjects } = require('../../utils/atomhouse')
+async function loadItems() {
+  const status = await api('GET', '/requests/status')
+  if (!status.has_access) return { status, items: [] }
+  return { status, items: rowsToObjects(await api('GET', '/tables/items/rows?limit=50')) }
+}
 ```

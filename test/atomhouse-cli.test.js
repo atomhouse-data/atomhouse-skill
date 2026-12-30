@@ -227,6 +227,8 @@ test('resource commands (workspace, app, table, sql, object, site, fn, release) 
     assert.equal(siteNorm.args.encoding, 'utf8')
     assert.equal(siteNorm.args.content, 'hi atomhouse')
 
+    const fullCaps = await runOk(['capabilities', '--json'])
+    assert.ok(fullCaps.tools.some(tool => tool.name === 'bootstrap'))
     const capsRes = await runOk(['capabilities'])
     assert.deepEqual(capsRes.tools, ['add_member', 'bootstrap', 'revoke_app_role'])
 
@@ -374,6 +376,34 @@ test('build-zip.mjs packs SKILL.md, INSTALL.md, scripts/atomhouse.mjs, and refer
   assert.ok(!names.includes('atomhouse/reference/publishing.md'))
   assert.ok(!names.includes('atomhouse/reference/auth.md'))
   assert.ok(!names.includes('atomhouse/reference/pitfalls.md'))
+  const indexName = 'atomhouse/reference/README.md'
+  const index = Buffer.from(entries[indexName]).toString('utf8')
+  const guides = names.filter(name => name.startsWith('atomhouse/reference/') && name.endsWith('.md'))
+  for (const file of ['build.md', 'releases.md', 'realtime.md']) {
+    assert.ok(guides.includes('atomhouse/reference/' + file), file)
+  }
+  const skillDir = await mkdtemp(path.join(tmpdir(), 'ah-guide-upgrade-'))
+  try {
+    await writeFile(path.join(skillDir, 'SKILL.md'), '---\nname: atomhouse\nversion: 0.12.1\n---\n')
+    const capture = makeCapture()
+    const code = await runCli(['upgrade', '--base-url', 'https://atomhouse.cn'], {
+      ...capture, skillDir,
+      fetch: async url => {
+        if (url.endsWith('/api/v1/skill.md')) return new Response(entries['atomhouse/SKILL.md'])
+        assert.ok(url.endsWith('/api/v1/skill.zip'))
+        return new Response(zipBytes)
+      },
+    })
+    assert.equal(code, 0)
+    for (const name of guides) {
+      assert.equal(path.posix.dirname(name), 'atomhouse/reference')
+      const file = path.posix.basename(name)
+      if (name !== indexName) assert.ok(index.includes('](' + file + ')') || index.includes('](' + file + '#'), file)
+      assert.deepEqual(await readFile(path.join(skillDir, 'reference', file)), Buffer.from(entries[name]))
+    }
+  } finally {
+    await rm(skillDir, { recursive: true, force: true })
+  }
 })
 
 test('login prints code & link immediately and claim <code> saves token', async () => {
@@ -752,6 +782,7 @@ test('site download writes single file and --all writes full site tree', async (
   const mockFetch = async (url, init = {}) => {
     const body = JSON.parse(init.body)
     const { name, arguments: args } = body.params
+    assert.equal(args.workspace, 'retail')
     if (name === 'site_status') {
       return new Response(
         JSON.stringify({
@@ -788,7 +819,7 @@ test('site download writes single file and --all writes full site tree', async (
     const singlePath = path.join(outRoot, 'single', 'index.html')
     const capOne = makeCapture()
     assert.equal(
-      await runCli(['site', 'download', 'index.html', '-a', 'demo', '--out', singlePath, '--base-url', 'https://atomhouse.cn'], {
+      await runCli(['site', 'download', 'index.html', '-a', 'demo', '-w', 'retail', '--out', singlePath, '--base-url', 'https://atomhouse.cn'], {
         ...capOne,
         fetch: mockFetch,
       }),
@@ -799,7 +830,7 @@ test('site download writes single file and --all writes full site tree', async (
     const allDir = path.join(outRoot, 'full')
     const capAll = makeCapture()
     assert.equal(
-      await runCli(['site', 'download', '--all', '-a', 'demo', '--out', allDir, '--base-url', 'https://atomhouse.cn'], {
+      await runCli(['site', 'download', '--all', '-a', 'demo', '-w', 'retail', '--out', allDir, '--base-url', 'https://atomhouse.cn'], {
         ...capAll,
         fetch: mockFetch,
       }),
@@ -1120,9 +1151,13 @@ test('integration subcommands call REST endpoints, auto-resolve default workspac
       'integration', 'preview', '-w', 'myws', '-a', 'erp',
       '--sample-file', sampleFile, '--mapping-file', jsMappingFile, '--pk', 'order_id', '--limit', '5',
     ])
+    const create = ['integration', 'task', 'create', '-w', 'myws', '-a', 'erp', '--name', 'Orders', '--target', 'orders']
+    await assert.rejects(run([...create, '--connection', 'c1']), /--kind/)
+    await assert.rejects(run([...create, '--kind', 'postgres']), /--connection/)
+    await assert.rejects(run([...create, '--webhook', '--connection', 'c1']), /not both/)
     await run([
       'integration', 'task', 'create', '-w', 'myws', '-a', 'erp',
-      '--name', 'Sync Orders', '--connection', 'c1', '--target', 'orders',
+      '--name', 'Sync Orders', '--kind', 'postgres', '--connection', 'c1', '--target', 'orders',
       '--write-mode', 'upsert', '--pk', 'id', '--version-col', 'updated_at',
       '--source', '{"table":"orders","sync_strategy":"incremental","lookback_secs":60}',
       '--schedule', '{"mode":"cron","cron":"*/15 * * * *","tz":"Asia/Shanghai"}',
@@ -1166,6 +1201,8 @@ test('integration subcommands call REST endpoints, auto-resolve default workspac
 
   const createTaskReq = requests[7]
   assert.equal(createTaskReq.url, `${base}/tasks`)
+  assert.equal(createTaskReq.body.kind, 'postgres')
+  assert.equal(createTaskReq.body.connection_id, 'c1')
   assert.equal(createTaskReq.body.target_table, 'orders')
   assert.equal(createTaskReq.body.write_mode, 'upsert')
   assert.deepEqual(createTaskReq.body.pk_columns, ['id'])
@@ -1328,10 +1365,13 @@ test('site upload --dir uploads nested files and skips dotfiles and node_modules
     await writeFile(path.join(dir, 'node_modules', 'pkg', 'index.js'), 'ignored')
 
     const cap = makeCapture()
-    const code = await runCli(['site', 'upload', '--dir', dir, '-a', 'demo', '-s', 'web'], { ...cap, fetch: mockFetch })
+    const code = await runCli(['site', 'upload', '--dir', dir, '-a', 'demo', '-s', 'web', '-w', 'retail', '--release', 'r1'], { ...cap, fetch: mockFetch })
     assert.equal(code, 0)
     const result = JSON.parse(cap.out)
     assert.equal(result.uploaded, 2)
+    assert.equal(result.workspace, 'retail')
+    assert.equal(result.release, 'r1')
+    assert.ok(uploads.every(u => u.workspace === 'retail' && u.site === 'web' && u.release === 'r1'))
     assert.deepEqual(result.files.map((f) => f.path), ['assets/app.js', 'index.html'])
     assert.deepEqual(uploads.map((u) => u.path).sort(), ['assets/app.js', 'index.html'])
   } finally {
@@ -1498,4 +1538,95 @@ test('detectAgentClientName identifies agents by override, env, path, and fallba
   assert.equal(detectAgentClientName({ env: {}, scriptPath: '/Users/u/.claude/skills/atomhouse/scripts/atomhouse.mjs' }), 'Claude Code')
   assert.equal(detectAgentClientName({ env: {}, scriptPath: '/Users/u/.workbuddy/skills/atomhouse/scripts/atomhouse.mjs' }), 'WorkBuddy')
   assert.equal(detectAgentClientName({ env: {}, scriptPath: '/tmp/atomhouse.mjs' }), 'AtomHouse CLI')
+})
+
+test('draft and scope mismatches fail before any request, including REST and bulk operations', async () => {
+  const prev = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'test'
+  const calls = []
+  const fetch = async url => { calls.push(url); throw new Error('unexpected request') }
+  try {
+    for (const args of [
+      ['app', 'role', 'set', 'staff'], ['app', 'update', '--name', 'Store'],
+      ['site', 'origins', 'clear'], ['site', 'publish'], ['fn', 'trigger', 'list'],
+      ['workspace', 'query', 'SELECT 1'], ['integration', 'task', 'list'],
+      ['app', 'iot', 'enable'], ['app', 'oauth', 'get'], ['object', 'list'],
+      ['table', 'model', 'list'], ['site', 'download', '--all'], ['release', 'promote', 'old'],
+    ]) {
+      await assert.rejects(runCli([...args, '-a', 'demo', '--release', 'v2'], { fetch }), /draft/)
+    }
+    for (const args of [
+      ['app', 'update', '-a', 'a', '--json', '{"release":"r2"}'],
+      ['sql', 'SELECT 1', '-a', 'a', '--release='],
+      ['sql', 'SELECT 1', '-a', 'a', '--release', '--no-upgrade'],
+      ['table', 'list', '-a', 'a', '--release', 'r1', '--json', '{"release":"r2"}'],
+      ['table', 'list', '-a', 'a', '-w', 'ws', '--json', '{"workspace":"elsewhere"}'],
+      ['table', 'list', '-a', 'a', '--app', 'b'], ['site', 'status', '-s', 'a', '-s', 'b'],
+      ['site', 'upload', '--dir', '.', '--from-release', 'v1'],
+    ]) await assert.rejects(runCli(args, { fetch }), /draft|valid target|Conflicting|from-release/)
+    assert.deepEqual(calls, [])
+  } finally {
+    if (prev === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prev
+  }
+})
+
+test('REST requires an explicit workspace when ambiguous and respects a marked default over owner order', async () => {
+  const prev = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'test'
+  const list = [{ slug: 'a', role: 'owner' }, { slug: 'b', role: 'admin' }]
+  const calls = []
+  const fetch = async url => {
+    calls.push(url)
+    return new Response(JSON.stringify(url.endsWith('/workspaces') ? list : []))
+  }
+  try {
+    const args = ['integration', 'task', 'list', '-a', 'demo']
+    await assert.rejects(runCli(args, { fetch }), /--workspace/)
+    assert.equal(calls.length, 1)
+    list[1].is_default = true
+    await runCli(args, { ...makeCapture(), fetch })
+    assert.match(calls.at(-1), /workspaces\/b\/apps\/demo/)
+  } finally {
+    if (prev === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prev
+  }
+})
+
+test('doctor identifies other installations without proxy secrets and upgrade --check preserves the session', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ah-diagnostic-'))
+  const original = process.env
+  process.env = { ...original, ATOMHOUSE_CONFIG_DIR: root, HTTPS_PROXY: 'http://private-proxy-secret@localhost' }
+  delete process.env.ATOMHOUSE_TOKEN
+  const skillDir = path.join(root, 'atomhouse')
+  const other = path.join(root, 'atomhouse__local')
+  const cfg = JSON.stringify({ accounts: { default: { baseUrl: 'https://atomhouse.cn' } } })
+  const file = path.join(root, 'config.json')
+  try {
+    await mkdir(path.dirname(credentialPath()))
+    await writeFile(credentialPath(), 'test-session')
+    await writeFile(file, cfg)
+    for (const dir of [skillDir, other]) {
+      await mkdir(dir)
+      await writeFile(path.join(dir, 'SKILL.md'), '---\nname: atomhouse\nversion: 0.7.0\n---')
+    }
+    const cap = makeCapture()
+    await runCli(['doctor'], { ...cap, skillDir, fetch: async () => new Response('{}') })
+    const data = JSON.parse(cap.out)
+    assert.ok(data.other_installations.some(item => item.dir.endsWith('atomhouse__local') && item.version === '0.7.0'))
+    assert.equal(data.proxy_configured, true)
+    assert.doesNotMatch(cap.out, /private-proxy-secret|test-session/)
+    const args = ['upgrade', '--check', '--base-url', 'https://atomhouse.cloud']
+    await runCli(args, { ...makeCapture(), skillDir, fetch: async (url, init) => {
+      assert.ok(url.endsWith('/skill.md'))
+      assert.equal(init.headers?.authorization, undefined)
+      return new Response('---\nversion: 0.8.0\n---')
+    } })
+    await assert.rejects(runCli(args, { skillDir, fetch: async () => new Response('offline') }), /Cannot verify/)
+    assert.equal(await readFile(file, 'utf8'), cfg)
+    assert.equal(await readFile(credentialPath(), 'utf8'), 'test-session')
+  } finally {
+    process.env = original
+    await rm(root, { recursive: true, force: true })
+  }
 })

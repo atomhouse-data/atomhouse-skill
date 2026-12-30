@@ -4,7 +4,7 @@ Use this workflow for Swift, Kotlin, Flutter and React Native. The app talks dir
 
 ## One product, one shared backend
 
-For a CRM with a Web dashboard, WeChat Mini Program and native clients, use the same `-w acme -a crm` for all four. Run `node "$CLI" app platforms -w acme -a crm` to inspect the current setup. A write to the orders table is available on every platform with read permission. Refresh the view or subscribe to changes. The workspace and app identify the backend. No client registration is needed.
+For a CRM with a Web dashboard, WeChat Mini Program and native clients, use the same `-w acme -a crm` for all four. Run `node "$CLI" app platforms -w acme -a crm` to inspect the current setup. A write to the orders table is available on every platform with read permission. Refresh the view or subscribe to changes. The workspace and app identify the backend. Configure the callback identities before sign-in. There is no client secret to embed in the app.
 
 Use the same AtomHouse account on Web, iOS and Android. For private records, [link the WeChat identity](wechat-miniprogram.md) before creating records. Existing rows keyed to a temporary user ID keep that ID after linking.
 
@@ -117,8 +117,8 @@ Store the returned `access_token` in Keychain or encrypted storage backed by And
 Send `Authorization: Bearer <access_token>` only to the configured API origin. Avoid redirects to other hosts. Use a native HTTP stack without shared browser cookies. No CSRF header is needed.
 
 - Call `GET /api/v1/auth/native/me` for `user.id`, `user.display_name`, `workspace` and `app`. Build BASE from the returned slugs as `/api/v1/workspaces/{workspace}/apps/{app}`.
-- Read `GET BASE/requests/status`. When `has_access` is false, render the latest request status. If requests are open and no request is pending, offer `POST BASE/requests` with `{"reason":"…"}` and an optional role from the returned list. For invitation codes send `POST /api/v1/invitations/accept` with `{"token":"…"}`. Refresh status after approval or redemption using the same session.
-- With access, read `GET BASE/access` for permissions. See the endpoint payloads in [rest-api.md](rest-api.md). Use rows, query, models, objects, synchronous functions and AI within the app. Keep credentials for external services in backend functions. Native sessions cannot administer the account, change schema, change OAuth settings, or use platform MCP.
+- Read `GET BASE/requests/status`. When `has_access` is false, render the latest request status. If requests are open and no request is pending, offer `POST BASE/requests` with `{"reason":"…"}` and optionally include `"role"` set to a permitted role name from `roles`. Do not use the response field `requested_role` as the input key. For invitation codes send `POST /api/v1/invitations/accept` with `{"token":"…"}`. Refresh status after approval or redemption using the same session.
+- With access, read `GET BASE/access` for permissions. See the endpoint payloads in [rest-api.md](rest-api.md). Use rows, query, models, objects, synchronous functions and AI within the app. Keep credentials for external services in backend functions. Native sessions cannot administer the account, change schema, change OAuth settings, use platform MCP, change object ACLs, or start and poll function tasks.
 - For HTTP 401 clear the session, close sockets and offer sign-in. For 403 check access and policy. Avoid login loops. For logout send `POST /api/v1/auth/logout`, close sockets and erase local credentials and cached private data. If offline, local logout alone cannot revoke the server session.
 
 ## Native request examples
