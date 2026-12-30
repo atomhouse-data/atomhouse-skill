@@ -169,10 +169,10 @@ node scripts/atomhouse.mjs object delete exports/summary.txt -a feedback
 ## `site` (Static Hosting, External APIs & Custom Domains)
 
 ```bash
-# Publish & upload site files
+# Initial publication. For an existing site use only the needed upload commands.
 node scripts/atomhouse.mjs site publish -a feedback --slug portal --title "Feedback Portal" --index-file index.html
 node scripts/atomhouse.mjs site upload index.html --file ./dist/index.html -a feedback
-node scripts/atomhouse.mjs site upload assets/logo.png --file ./dist/logo.png -a feedback --release draft
+node scripts/atomhouse.mjs site upload assets/logo.png --file ./dist/logo.png -a feedback --release "$RELEASE_ID"
 node scripts/atomhouse.mjs site upload --dir ./dist -a feedback            # batch upload directory (5-way parallel, skips dotfiles & node_modules)
 node scripts/atomhouse.mjs site download index.html -a feedback --out ./downloaded-index.html
 node scripts/atomhouse.mjs site download --all -a feedback --out ./site-backup
@@ -226,11 +226,16 @@ node scripts/atomhouse.mjs fn trigger create digest -a feedback --kind calendar 
 node scripts/atomhouse.mjs fn trigger create digest -a feedback --kind table_change --table items --events any
 node scripts/atomhouse.mjs fn trigger delete digest trig_123 -a feedback
 
-# Releases (draft preview -> live)
+# Stage high-risk changes. A low-risk live edit needs no release.
 node scripts/atomhouse.mjs release list -a feedback
-node scripts/atomhouse.mjs release create -a feedback --note "v2 preview"
-node scripts/atomhouse.mjs release promote v2 -a feedback
-node scripts/atomhouse.mjs release discard v2 -a feedback
+# Only create if there is no existing draft.
+node scripts/atomhouse.mjs release create -a feedback --note "Validate a new workflow"
+# Set RELEASE_ID from release.id, then follow hosting-advanced.md.
+node scripts/atomhouse.mjs release review "$RELEASE_ID" -a feedback
+# After verification and explicit approval for the reviewed ID:
+# node scripts/atomhouse.mjs release promote "$RELEASE_ID" -a feedback
+# Discard only when requested. Test rows will be deleted.
+# node scripts/atomhouse.mjs release discard "$RELEASE_ID" -a feedback
 ```
 
 ---

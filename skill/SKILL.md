@@ -1,6 +1,6 @@
 ---
 name: atomhouse
-version: 0.11.1
+version: 0.12.1
 description: "Build and launch hosted full-stack web apps, iOS and Android apps, smart devices with Web pairing, mini programs, forms, and admin panels on AtomHouse with isolated databases, role-based access, JS functions & scheduled triggers, object storage, and built-in AI/MCP. Use when the user mentions AtomHouse or wants to build and deploy an online app with accounts and a database. Not for local-only codebases or static pages with no backend."
 triggers: ["atomhouse", "atomhouse app", "atomhouse site", "atomhouse integration", "AtomHouse IoT", "智能设备扫码绑定", "build and host a web app with accounts and database", "带账号和数据库的网站", "做一个可以直接上线的表单或管理后台", "给应用加 AI 助手"]
 ---
@@ -39,6 +39,17 @@ node "$CLI" logout                                   # revoke current session an
 - `whoami`, `workspace info`, and `connect` return compact summaries by default; pass `--full` (or `-a <app>`) to expand apps and tables.
 - Auto-upgrade checks `skill_version` during `connect`/`whoami`/`workspace info` (disable with `ATOMHOUSE_NO_AUTO_UPGRADE=1` or `--no-upgrade`; run `node "$CLI" upgrade [--check]` manually).
 - Run `node "$CLI" <resource> --help` anytime for exact `<required>` vs `[optional]` flags.
+
+### Choose the edit target before changing an existing app
+
+Follow the user's chosen target. Otherwise decide by impact, even for a one-line edit. Inspect the current implementation and run `release list -a APP` before changing a deployed app. Read-only inspection and normal business record operations do not need a version.
+
+- **Low risk → edit live directly.** For isolated copy, styling, layout or a narrow fix with unchanged access, data and contracts, save only the affected files or function and verify the result. Do not create a release, republish the site or upload an entire build for a one-file fix.
+- **High risk → stage automatically.** For schema changes, coordinated UI/function changes, critical logic (payments, orders, stock), AI tool access, or uncertain production impact, use the [draft workflow](reference/hosting-advanced.md) before writing. Test with synthetic rows, show the preview and review, then wait for approval for that exact version before promotion. Never silently fall back to live.
+- **Existing draft:** continue it only for the same task. Never discard or promote unrelated work. If live edits could be overwritten, flag the conflict and resolve the intended target first.
+- **Live-only settings:** roles, triggers, integrations, site access, credentials and external services are outside the draft. Explain their impact and get separate authorization for changes. Never change live tables just to clear a blocker.
+
+Draft data and copied samples are discarded on publish or discard. They never merge into live data. Review changes and dependencies before a rollback too.
 
 ## 3. Capabilities, CLI & On-Demand Reference
 
@@ -89,6 +100,8 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
 
 ### Path B — Build, Secure & Publish a Full-Stack App
 
+The commands below illustrate initial setup. For an existing app apply the risk rules above and skip unrelated provisioning, role changes and sample writes. Draft operations must include the exact `--release ID` where supported.
+
 1. **Reuse the existing app or create it once** (**slug: 1–16 lowercase `[a-z0-9]`, no hyphens**):
    ```bash
    node "$CLI" app create "My App" --slug myapp --description "Notes tracker" \
@@ -122,7 +135,7 @@ node "$CLI" workspace query "SELECT count(*) FROM app_<slug>.<table>" [-w <ws>]
    node "$CLI" site upload --dir ./dist -a myapp
    node "$CLI" site status -a myapp
    ```
-   **Post-publish check:** after `site status` shows zero errors, verify **both a read AND a write** (`POST`/`PATCH`/`DELETE`) with a real signed-in session before handing off.
+   **Post-publish check:** verify the changed path in a signed-in session. Test writes with synthetic data in a draft or an explicitly authorized test environment. Do not create live records to verify cosmetic changes.
    **After publishing the site (handoff reply — keep it short, in the user's language):** share the live app URL and created role(s), then briefly note what they can do next:
    - **Share the app link**: send the URL directly; for an open app, enable sign-in auto-approval in Console → Site so signed-in visitors can use it right away.
    - **Showcase & blog**: share to the Showcase gallery (supports cloneable/paid templates) or publish a creator blog post.

@@ -4,23 +4,36 @@ Read this only when the app needs staged preview releases, external HTTP API cal
 
 ## 1. Preview Releases & Rollback
 
-Stage site files and JS functions together in a `draft` release without affecting live visitors:
+For a low-risk live edit, check for conflicting drafts, keep the original file locally, upload only the changed file to the correct site and verify it. Do not create a release for a cosmetic change. If the user requested preview, or the change affects core behavior, follow these steps.
+
+### Prepare an isolated draft
+
+1. Run `node "$CLI" release list -a myapp`. If the current draft belongs to this task, use its ID. If another draft exists, stop and resolve the conflict. Never discard someone else's draft.
+2. With no existing draft, run `node "$CLI" release create -a myapp --note "Validate stock reservation"`. Set `RELEASE_ID` to the returned `release.id`, not the version number. For a repair, use `--from-release "$HISTORICAL_ID"` at creation. This overlays historical files and functions on a fresh snapshot and keeps newer resources and current AI settings.
+3. Run `node "$CLI" release review "$RELEASE_ID" -a myapp`. Verify the response contains `draft_schema` and no `legacy_draft` blocker. Apps with views or unsupported definitions cannot create isolated drafts. Never remove live views to work around this.
+
+### Change and verify only the intended resources
+
+Use the selected workspace consistently. The following are independent examples. Omission of `--release` targets live.
 
 ```bash
-CLI="<skill-dir>/scripts/atomhouse.mjs"
-
-# 1. Create a draft release from current live
-node "$CLI" release create -a my-app --note "v2 redesign"
-
-# 2. Upload draft site files & deploy draft functions
-node "$CLI" site upload index.html --file ./dist/index.html -a my-app --release draft
-node "$CLI" fn deploy summary --file ./summary.js -a my-app --release draft
-
-# 3. Preview draft with header `X-AtomHouse-Release: <release-id>` (or `?release=draft` in APIs)
-# 4. Promote to live (or discard without touching live):
-node "$CLI" release promote <release-id> -a my-app
-# node "$CLI" release discard <release-id> -a my-app
+node "$CLI" table list -a myapp --release "$RELEASE_ID"
+node "$CLI" site upload index.html --file ./dist/index.html -a myapp -s portal --release "$RELEASE_ID"
+node "$CLI" fn deploy reserve --file ./reserve.js -a myapp --release "$RELEASE_ID"
+node "$CLI" fn test reserve -a myapp --release "$RELEASE_ID"
+node "$CLI" app ai get -a myapp --release "$RELEASE_ID"
+node "$CLI" app ai set -a myapp --release "$RELEASE_ID" --max-steps 6
 ```
+
+Pass the ID to every supported site file, function, table, app SQL and app AI operation. Use unqualified table names. Draft tables start empty with independent sequences. Use synthetic test rows. Verify normal and failure cases, roles and external side effects. Workspace SQL, models, integrations, triggers, site settings, permissions, objects, credentials and external calls remain live. Test rows, including copied samples, are deleted on publish or discard.
+
+### Hand off for review
+
+Run `release review` again. Inspect `changes`, `drift`, `draft_schema` and `blockers`. Check dynamic SQL and role access manually. Reconcile edits made directly on live since draft creation. Stop on blockers. If schemas differ, adapt the draft or propose a separately approved migration. Promotion never applies DDL or merges rows.
+
+Show the version, changes, tests and unresolved risks in chat. For a site, give the owner or admin a clickable preview using the site's URL from `site status` with the `__preview` query parameter set to the exact release ID. If sign-in is on another host, direct them to Console → Sites → Preview site for the signed link. For non-site changes, show concrete test results. Wait for approval for that version.
+
+After approval, review the same ID again. If the scope or risks changed, show the updated review and wait. Otherwise run `node "$CLI" release promote "$RELEASE_ID" -a myapp` and verify live behavior. Rollback requires the same review and approval for the historical ID. Legacy versions without dependency snapshots retain live AI settings and require manual compatibility checks.
 
 ## 2. External HTTP APIs from a Site
 

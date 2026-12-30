@@ -297,6 +297,21 @@ test('resource commands (workspace, app, table, sql, object, site, fn, release) 
     assert.equal(relCreate.tool, 'create_release')
     assert.equal(relCreate.args.note, 'v2 preview')
 
+    for (const command of [['table','list'], ['table','insert','items','--json','[{"title":"test"}]'], ['sql','SELECT 1'], ['fn','test','hello'], ['fn','call','hello']]) {
+      const isolated = await runOk([...command, '-a', 'demo', '--release', 'v2'])
+      assert.equal(isolated.args.release, 'v2')
+    }
+    const repair = await runOk(['release', 'create', '-a', 'demo', '--from-release', 'v1'])
+    assert.equal(repair.args.from_release, 'v1')
+    const review = await runOk(['release', 'review', 'draft', '-a', 'demo'])
+    assert.equal(review.tool, 'review_release')
+    assert.equal(review.args.release, 'draft')
+    for (const action of ['get', 'set']) {
+      const policy = await runOk(['app', 'ai', action, '-a', 'demo', '--release', 'draft', ...(action === 'set' ? ['--max-steps', '6'] : [])])
+      assert.equal(policy.args.release, 'draft')
+      if (action === 'set') assert.equal(policy.args.agent_max_steps, 6)
+    }
+
     const relRes = await runOk(['release', 'promote', 'v2', '-a', 'demo'])
     assert.equal(relRes.tool, 'promote_release')
     assert.equal(relRes.args.release, 'v2')

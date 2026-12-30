@@ -32,7 +32,7 @@ Resources:
   object     list | get <key> | put <key> | acl <key> | delete <key>
   site       status | publish | unpublish | upload <remote> | download <remote|--all> | origins <set|clear> | connection <list|set|delete> | domain <list|add|verify|delete>
   fn         list | deploy <name> | test <name> | call <name> | task <start|status> | ai-tool <name> | trigger <list|create|delete>
-  release    list | create | promote <release> | discard <release>
+  release    list | create | review <release> | promote <release> | discard <release>
   showcase   list | get | share | delete | media <add|delete>
   blog       list | get | create | update | delete | media add
   integration presets | conn <...> | task <...> | preview | ai-mapping | agent <...>
@@ -64,8 +64,8 @@ const RESOURCE_HELP = {
   app oauth set -a APP --json '{"enabled":true,"redirect_uris":["https://login.example.com/callback"]}'  Replace the full custom list, keep hosted settings
   app oauth verify -a APP --domain login.example.com
   app update -a <app> [--name N] [--description D] [--requests-open true|false]
-  app ai get -a <app>
-  app ai set -a <app> [--provider P] [--model M] [--builtin-tools a,b] [--external-mcp true|false] [--max-steps N] [--json/--data-file]
+  app ai get -a <app> [--release ID]
+  app ai set -a <app> [--release ID] [--provider P] [--model M] [--builtin-tools a,b] [--external-mcp true|false] [--max-steps N] [--json/--data-file]
   app access request -a <app> [--capability C] [--reason R]
   app access list -a <app> [--status S]
   app access review <request-id> -a <app> <--approve|--reject> [--note N]
@@ -74,7 +74,7 @@ const RESOURCE_HELP = {
   app role assign <role> -a <app> <--user-id ID | --atom-id ID | --email EMAIL>
   app role revoke        -a <app> <--user-id ID | --atom-id ID | --email EMAIL>
   app role delete <name> -a <app>`,
-  table: `table — Table, rows & model commands
+  table: `table — Table, rows & model commands. Use --release ID for draft tables and rows (except model).
   table list -a <app>
   table describe <table> -a <app>
   table create <table> -a <app> <--columns '<json>' | --json/--data-file> [--primary-key c1,c2]
@@ -86,7 +86,7 @@ const RESOURCE_HELP = {
   table model list -a <app>
   table model create <name> -a <app> --sql '<SELECT ...>' [--description D] [--sources t1,t2]`,
   sql: `sql — Run SQL (SELECT / DDL) against an app schema
-  sql "<query>" -a <app>`,
+  sql "<query>" -a <app> [--release ID]`,
   object: `object — Private object storage commands
   object list -a <app> [--prefix P] [--limit N]
   object get <key> -a <app> [--encoding utf-8|base64] [--out PATH]
@@ -113,8 +113,8 @@ const RESOURCE_HELP = {
   fn: `fn — JS functions, AI tools & triggers
   fn list -a <app> [--release R]
   fn deploy <name> -a <app> <--file JS | --source CODE> [--description D] [--method get|post|any] [--timeout-ms N] [--ai-tool|--no-ai-tool] [--release R]
-  fn test <name> -a <app> [--file JS | --source CODE] [--method GET|POST] [--body '<json>'] [--query '<json>']
-  fn call <name> -a <app> [--method GET|POST] [--body '<json>'] [--query '<json>']
+  fn test <name> -a <app> [--release ID] [--file JS | --source CODE] [--method GET|POST] [--body '<json>'] [--query '<json>']
+  fn call <name> -a <app> [--release ID] [--method GET|POST] [--body '<json>'] [--query '<json>']
   fn task start <name> -a <app> [--method GET|POST] [--body '<json>'] [--query '<json>']
   fn task status <task-id> [-w WS]
   fn ai-tool <name> -a <app> <--enable|--disable> [--description D] [--schema '<json-str>']
@@ -123,7 +123,8 @@ const RESOURCE_HELP = {
   fn trigger delete <fn-name> <trigger-id> -a <app>`,
   release: `release — App release versions
   release list -a <app>
-  release create -a <app> [--note NOTE]
+  release create -a <app> [--note NOTE] [--from-release ID]
+  release review <release> -a <app>
   release promote <release> -a <app>
   release discard <release> -a <app>`,
   showcase: `showcase — Public Showcases gallery ("分享作品")
@@ -353,7 +354,7 @@ function parseFlags(argv) {
     '-w': 'workspace', '--workspace': 'workspace',
     '-a': 'app', '--app': 'app',
     '-s': 'site', '--site': 'site',
-    '--slug': 'slug', '--name': 'name', '--title': 'title', '--index-file': 'indexFile', '--release': 'release',
+    '--slug': 'slug', '--name': 'name', '--title': 'title', '--index-file': 'indexFile', '--release': 'release', '--from-release': 'fromRelease',
     '--description': 'description', '--desc': 'description',
     '--note': 'note', '--reason': 'reason', '--capability': 'capability', '--status': 'status',
     '--icp': 'icpNote', '--confirm': 'confirm',
@@ -659,7 +660,12 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
   const sub = positionals[1]
   const sub2 = positionals[2]
   const extra = await readExtraJson(opts, stdinStream)
-  const merge = (obj) => withScope({ ...(Array.isArray(extra) ? {} : extra), ...obj }, opts)
+  const draftData = opts.release && (cmd === 'table' || cmd === 'sql' || (cmd === 'fn' && ['test', 'call'].includes(sub)))
+  if (opts.release && ((cmd === 'table' && sub === 'model') || (cmd === 'workspace' && sub === 'query') ||
+      (cmd === 'fn' && !['test', 'call', 'deploy', 'list'].includes(sub)))) {
+    throw new Error('This command does not support draft data.')
+  }
+  const merge = (obj) => withScope({ ...(Array.isArray(extra) ? {} : extra), ...obj, ...(draftData ? { release: opts.release } : {}) }, opts)
 
   if (cmd === 'whoami') {
     return {
@@ -745,12 +751,13 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
     }
     if (sub === 'ai') {
       const app = requireVal(opts.app || extra.app, '--app')
-      if (sub2 === 'get') return { tool: 'get_app_ai_config', args: merge({ app }) }
+      if (sub2 === 'get') return { tool: 'get_app_ai_config', args: merge({ app, ...(opts.release ? { release: opts.release } : {}) }) }
       if (sub2 === 'set') {
         return {
           tool: 'set_app_ai_config',
           args: merge({
             app,
+            ...(opts.release ? { release: opts.release } : {}),
             ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
             ...(opts.model !== undefined ? { model: opts.model } : {}),
             ...(opts.builtinTools !== undefined ? { builtin_tools: parseCsv(opts.builtinTools) } : {}),
@@ -875,19 +882,19 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
       const table = requireVal(sub2 || extra.table, '<table>')
       const rows = Array.isArray(extra) ? extra : extra.rows
       if (!Array.isArray(rows) || rows.length === 0) throw new Error('table insert requires non-empty rows via --json or --data-file')
-      return { tool: 'insert_rows', args: withScope({ ...(Array.isArray(extra) ? {} : extra), app, table, rows }, opts) }
+      return { tool: 'insert_rows', args: merge({ app, table, rows }) }
     }
     if (sub === 'update') {
       const table = requireVal(sub2 || extra.table, '<table>')
       const updates = opts.updates ?? (Array.isArray(extra) ? extra : extra.updates)
       if (!Array.isArray(updates) || updates.length === 0) throw new Error('table update requires --updates or --json array')
-      return { tool: 'update_rows', args: withScope({ ...(Array.isArray(extra) ? {} : extra), app, table, updates }, opts) }
+      return { tool: 'update_rows', args: merge({ app, table, updates }) }
     }
     if (sub === 'delete') {
       const table = requireVal(sub2 || extra.table, '<table>')
       const keys = opts.keys ?? (Array.isArray(extra) ? extra : extra.keys)
       if (!Array.isArray(keys) || keys.length === 0) throw new Error('table delete requires --keys or --json array')
-      return { tool: 'delete_rows', args: withScope({ ...(Array.isArray(extra) ? {} : extra), app, table, keys }, opts) }
+      return { tool: 'delete_rows', args: merge({ app, table, keys }) }
     }
     if (sub === 'model') {
       if (sub2 === 'list') return { tool: 'list_models', args: merge({ app }) }
@@ -1182,10 +1189,11 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
   if (cmd === 'release') {
     const app = requireVal(opts.app || extra.app, '--app')
     if (sub === 'list') return { tool: 'list_releases', args: merge({ app }) }
-    if (sub === 'create') return { tool: 'create_release', args: merge({ app, ...(opts.note !== undefined ? { note: opts.note } : {}) }) }
+    if (sub === 'create') return { tool: 'create_release', args: merge({ app, ...(opts.fromRelease ? { from_release: opts.fromRelease } : {}), ...(opts.note !== undefined ? { note: opts.note } : {}) }) }
+    if (sub === 'review') return { tool: 'review_release', args: merge({ app, release: requireVal(sub2 || extra.release, '<release>') }) }
     if (sub === 'promote') return { tool: 'promote_release', args: merge({ app, release: requireVal(sub2 || extra.release, '<release>') }) }
     if (sub === 'discard') return { tool: 'discard_release', args: merge({ app, release: requireVal(sub2 || extra.release, '<release>') }) }
-    throw new Error('usage: release <list|create|promote|discard> --app <app>')
+    throw new Error('usage: release <list|create|review|promote|discard> --app <app>')
   }
 
   if (cmd === 'showcase') {
