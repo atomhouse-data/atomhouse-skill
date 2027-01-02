@@ -1773,3 +1773,69 @@ test('version discovery accepts both legacy and metadata frontmatter', () => {
     assert.equal(parseSkillVersion('---\nname: atomhouse\n' + field + '\n---\n'), '0.15.0')
   }
 })
+
+test('site entry get, set (with logo/backdrop files), svg rejection, and reset', async () => {
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'test-token'
+  const tmpDir = await mkdtemp(path.join(tmpdir(), 'ah-site-entry-'))
+  const pngPath = path.join(tmpDir, 'logo.png')
+  const svgPath = path.join(tmpDir, 'logo.svg')
+  const bgPath = path.join(tmpDir, 'bg.html')
+  await writeFile(pngPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  await writeFile(svgPath, '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+  await writeFile(bgPath, '<div style="width:100%;height:100%;background:#10b981"></div>')
+
+  const calls = []
+  const mockFetch = async (url, init = {}) => {
+    calls.push({
+      url: String(url),
+      method: init.method || 'GET',
+      body: init.body ? JSON.parse(init.body) : null,
+    })
+    return new Response(JSON.stringify({ ok: true, site_entry: {} }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
+
+  try {
+    await runCli(
+      ['site', 'entry', 'get', '-w', 'team', '-a', 'portal', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['site', 'entry', 'set', '-w', 'team', '-a', 'portal', '--json', '{"mode":"dark","accent":"#10b981"}', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['site', 'entry', 'set', '-w', 'team', '-a', 'portal', '--logo-file', pngPath, '--backdrop-file', bgPath, '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await assert.rejects(
+      runCli(
+        ['site', 'entry', 'set', '-w', 'team', '-a', 'portal', '--logo-file', svgPath, '--base-url', 'https://atomhouse.cn'],
+        { ...makeCapture(), fetch: mockFetch },
+      ),
+      /PNG, JPEG, or WebP/,
+    )
+    await runCli(
+      ['site', 'entry', 'reset', '-w', 'team', '-a', 'portal', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+
+    assert.equal(calls.length, 4)
+    assert.equal(calls[0].method, 'GET')
+    assert.ok(calls[0].url.endsWith('/api/v1/workspaces/team/apps/portal/site-entry'))
+    assert.equal(calls[1].method, 'PUT')
+    assert.deepEqual(calls[1].body, { mode: 'dark', accent: '#10b981' })
+    assert.equal(calls[2].method, 'PUT')
+    assert.ok(calls[2].body.logo_data_uri.startsWith('data:image/png;base64,'))
+    assert.equal(calls[2].body.backdrop_html, '<div style="width:100%;height:100%;background:#10b981"></div>')
+    assert.equal(calls[3].method, 'PUT')
+    assert.deepEqual(calls[3].body, {})
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true })
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+  }
+})

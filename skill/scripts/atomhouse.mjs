@@ -32,7 +32,7 @@ Resources:
   table      list | describe <t> | create <t> | drop <t> | read <t> | insert <t> | update <t> | delete <t> | model <list|create>
   sql        <query>
   object     list | get <key> | put <key> | acl <key> | delete <key>
-  site       status | publish | unpublish | access set | upload <remote> | download <remote|--all> | origins <set|clear> | connection <list|set|delete> | domain <list|add|verify|delete>
+  site       status | publish | unpublish | access set | entry <get|set|reset> | upload <remote> | download <remote|--all> | origins <set|clear> | connection <list|set|delete> | domain <list|add|verify|delete>
   fn         config | list | deploy <name> | test <name> | call <name> | task <start|status> | ai-tool <name> | trigger <list|create|delete>
   release    current | preview [draft-id] | diff [draft-id] | list | create | review <release> | promote <release> | discard <release>
   showcase   list | get | share | delete | media <add|delete>
@@ -122,7 +122,10 @@ export const RESOURCE_HELP = {
   site domain list -a <app> [-s SITE]
   site domain add <domain> -a <app> [-s SITE] [--icp NOTE]
   site domain verify <domain> -a <app> [-s SITE]
-  site domain delete <domain> -a <app> [-s SITE]`,
+  site domain delete <domain> -a <app> [-s SITE]
+  site entry get -a <app> [-w WS]
+  site entry set -a <app> [-w WS] [--json JSON | --data-file PATH] [--logo-file PATH] [--backdrop-file PATH]
+  site entry reset -a <app> [-w WS]`,
   fn: `fn — JS functions, AI tools & triggers
   fn config -a <app>  (configuration keys and types only, no values)
   fn list -a <app> [--release R]
@@ -411,6 +414,7 @@ export function parseFlags(argv) {
     '--version-col': 'versionCol', '--error-policy': 'errorPolicy', '--webhook-auth': 'webhookAuth',
     '--agent': 'agent', '--mode': 'mode', '--instruction': 'instruction', '--lang': 'lang',
     '--secrets-file': 'secretsFile', '--mapping-file': 'mappingFile', '--sample-file': 'sampleFile',
+    '--logo-file': 'logoFile', '--backdrop-file': 'backdropFile',
   }
   const numFlags = {
     '--limit': 'limit', '--offset': 'offset', '--timeout-ms': 'timeoutMs',
@@ -2931,6 +2935,62 @@ export async function runCli(
       init.body = JSON.stringify(body)
     }
     const result = await api.json(url + (action === 'verify' ? '/verify' : ''), init)
+    out(JSON.stringify(result, null, 2))
+    return 0
+  }
+
+  if (cmd === 'site' && positionals[1] === 'entry') {
+    const action = positionals[2]
+    if (!['get', 'set', 'reset'].includes(action)) {
+      throw new Error('usage: site entry <get|set|reset> -a APP [-w WS]')
+    }
+    const app = requireVal(opts.app, '--app')
+    const ws = await resolveWorkspaceForRest(api, opts.workspace)
+    const url = `/workspaces/${encodeURIComponent(ws)}/apps/${encodeURIComponent(app)}/site-entry`
+    const init = { method: 'GET' }
+    if (action === 'reset') {
+      init.method = 'PUT'
+      init.headers = { 'content-type': 'application/json' }
+      init.body = '{}'
+    } else if (action === 'set') {
+      let body = {}
+      if (opts.jsonFlag !== undefined || opts.dataFile) {
+        const parsed = await readExtraJson(opts, stdin)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('site entry set expects a JSON object via --json or --data-file')
+        }
+        body = { ...parsed }
+      } else if (!opts.logoFile && !opts.backdropFile) {
+        const parsed = await readExtraJson(opts, stdin)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.keys(parsed).length) {
+          throw new Error('site entry set needs --json, --data-file, --logo-file, or --backdrop-file')
+        }
+        body = { ...parsed }
+      }
+      if (opts.logoFile) {
+        const ext = path.extname(opts.logoFile).toLowerCase()
+        const mime = ext === '.png' ? 'image/png'
+          : (ext === '.jpg' || ext === '.jpeg') ? 'image/jpeg'
+            : ext === '.webp' ? 'image/webp'
+              : null
+        if (!mime) {
+          throw new Error('unsupported logo format; use PNG, JPEG, or WebP (SVG is not allowed)')
+        }
+        const buf = await readFile(path.resolve(opts.logoFile))
+        const uri = `data:${mime};base64,${buf.toString('base64')}`
+        if (Buffer.byteLength(uri, 'utf8') > 65536) {
+          throw new Error('logo_data_uri exceeds the 64 KiB limit')
+        }
+        body.logo_data_uri = uri
+      }
+      if (opts.backdropFile) {
+        body.backdrop_html = await readFile(path.resolve(opts.backdropFile), 'utf8')
+      }
+      init.method = 'PUT'
+      init.headers = { 'content-type': 'application/json' }
+      init.body = JSON.stringify(body)
+    }
+    const result = await api.json(url, init)
     out(JSON.stringify(result, null, 2))
     return 0
   }

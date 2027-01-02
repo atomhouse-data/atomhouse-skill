@@ -41,7 +41,7 @@ Use `node "$CLI" <resource> --help` for flags.
 | Edit records | Check keys, scope and affected rows. Apply only requested changes, then read them back. No release needed. |
 | Build an app | Follow [initial setup](reference/build.md). Reuse existing resources. |
 | Change or roll back an app | Inspect the implementation and `release list -w WS -a APP`. Apply the rules below before starting a [release or rollback](reference/releases.md). |
-| Configure access or hosting | [Roles, file permissions and access errors](reference/access.md) · [Domains and external APIs](reference/hosting-advanced.md) |
+| Configure access or hosting | [Roles, file permissions and access errors](reference/access.md) · [Domains, entry appearance and external APIs](reference/hosting-advanced.md) |
 | Write app code | Read the [runtime API and sign-in guide](reference/rest-api.md) first. For live updates or rooms see [realtime](reference/realtime.md). |
 | Automate work | [Functions, configuration, group robots and triggers](reference/functions.md) · [App AI and tools](reference/ai.md) · [Data sync and webhooks](reference/integrations.md) |
 | Accept payments | [Alipay and WeChat Pay](reference/functions.md#in-app-payments). Use `fn test` for simulations. Merchant setup and settlement affect live systems. |

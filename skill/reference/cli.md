@@ -167,6 +167,11 @@ node "$CLI" site status -w myteam -a feedback
 node "$CLI" site access set -w myteam -a feedback -s portal --public --reason "Public feedback portal"
 # node "$CLI" site access set -w myteam -a feedback -s portal --private
 # node "$CLI" site unpublish -w myteam -a feedback -s portal
+# Customize site entry appearance (login, register, request, consent)
+node "$CLI" site entry get -w myteam -a feedback
+node "$CLI" site entry set -w myteam -a feedback --json '{"mode":"dark","layout":"split","accent":"#10b981","headline":"Feedback Portal"}'
+node "$CLI" site entry set -w myteam -a feedback --logo-file ./logo.png --backdrop-file ./backdrop.html
+# node "$CLI" site entry reset -w myteam -a feedback
 ```
 
 For browser origins, server-side connections and custom domains see [advanced hosting](hosting-advanced.md).
