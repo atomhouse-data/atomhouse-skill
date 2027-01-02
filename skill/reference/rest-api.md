@@ -13,10 +13,10 @@ Always use relative paths under `BASE = "/api/v1/workspaces/{ws}/apps/{app}"` (w
 
 ### Recommended: Built-in Frontend SDK (`/_atomhouse/sdk.js`)
 
-Published AtomHouse sites serve a zero-dependency, strict-CSP-safe SDK at `/_atomhouse/sdk.js` on every subdomain, custom domain, and self-hosted host. **Prefer the SDK** so generated apps never hand-roll cookie parsing, `__Host-` CSRF handling, login redirects, or 401/403 error classification:
+Published AtomHouse sites serve a zero-dependency, strict-CSP-safe SDK at `/_atomhouse/sdk.js` on every subdomain, custom domain, and self-hosted host. **On subdomains and custom domains, `window.atomhouse` auto-initializes with the right workspace and app** (no `data-ws`/`data-app` needed; pass them only on self-hosted `/site/{ws}/{site}/` path-based sites):
 
 ```html
-<script src="/_atomhouse/sdk.js" data-ws="WS" data-app="APP"></script>
+<script src="/_atomhouse/sdk.js"></script>
 <script>
   async function boot() {
     const me = await atomhouse.auth.me()
@@ -29,32 +29,25 @@ Published AtomHouse sites serve a zero-dependency, strict-CSP-safe SDK at `/_ato
       const students = await atomhouse.fn('records', {})
       render(me.user, access.roleName, students)
     } catch (err) {
-      if (err.isAuthExpired) {
-        showSignIn(() => atomhouse.auth.login())
-      } else if (err.isForbidden) {
-        showNoPermission(err.message, () => atomhouse.auth.login({ switchAccount: true }))
-      } else {
-        showError(err.message)
-      }
+      if (err.isAuthExpired) showSignIn(() => atomhouse.auth.login())
+      else if (err.isForbidden) showNoPermission(err.message, () => atomhouse.auth.login({ switchAccount: true }))
+      else showError(err.message)
     }
   }
 </script>
 ```
 
 What the SDK handles automatically:
-- **Cookie & CSRF**: prefers `__Host-` prefixed cookies (`__Host-atomhouse_csrf__<app>`, `__Host-atomhouse_csrf`) and falls back to unprefixed names; sends `x-csrf-token` on every non-GET/HEAD request — including **`POST /fn/{name}`** (even for read queries), `POST /query`, `POST /ai`, and writes.
-- **Stale CSRF recovery**: if a cookie-authenticated write returns `403` with `error.details.reason === 'csrf'`, the SDK refreshes `/api/v1/auth/me` **once** and retries the request once (never loops).
+- **Zero-config auth & CSRF**: works with modern `Sec-Fetch-Site: same-origin` protection **and** automatically sends `x-csrf-token` (preferring `__Host-atomhouse_csrf__<app>` / `__Host-atomhouse_csrf`) for legacy browsers or plain LAN HTTP, with 1× refresh-and-retry on `error.details.reason === 'csrf'`.
 - **Clear error flags**: `err.isAuthExpired` (`401`), `err.isCsrfError` (`403` CSRF), and `err.isForbidden` (`403` permission denied). Never auto-calls `location.reload()` on error.
-- **Cloud vs. self-hosted sign-in**: `atomhouse.auth.login()` routes to `/api/v1/site-auth?return=...` on subdomain/custom-domain sites and `/app/#/login` on `/site/{ws}/{site}/` path-based self-hosted deployments. Pass `{ switchAccount: true }` to let a user with no permission switch accounts.
+- **Cloud vs. self-hosted sign-in**: `atomhouse.auth.login()` routes to `/api/v1/site-auth?return=...` on subdomain/custom-domain sites and `/app/#/login` on `/site/{ws}/{site}/` path-based deployments. Pass `{ switchAccount: true }` to let a user switch accounts.
 - **Data helpers**: `atomhouse.rows(table, query)`, `atomhouse.insert(table, objOrArray)`, `atomhouse.update(table, pk, values)`, `atomhouse.remove(table, pk)`, `atomhouse.query(sql)`, `atomhouse.fn(name, payload, opts)`, `atomhouse.ai(payload)`, `atomhouse.upload(file, { key })`, `atomhouse.objectUrl(key)`, and `atomhouse.realtimeUrl()`.
 
-### Raw `fetch` fallback (session cookies and CSRF)
+### Raw `fetch` fallback (modern browsers need no manual CSRF header)
 
-If you cannot load `/_atomhouse/sdk.js`:
-- Use `credentials: 'include'` for session requests. For deliberately anonymous calls see the guest example below.
-- Send `x-csrf-token` on **every** cookie-authenticated non-GET/HEAD request (`POST`, `PATCH`, `PUT`, `DELETE`) — including **`POST /fn/{name}`** (even when the function only reads data!), `POST /query`, and `POST /ai`. **Never** use a naive regex like `/[^=]*_csrf=/`.
-- On HTTPS deployments, cookies use the `__Host-` prefix (`__Host-atomhouse_csrf`). Always check `__Host-` cookies **before** unprefixed ones.
-- Use `GET /tables/{table}/rows` for reads and filtering so searches need no CSRF header.
+On modern HTTPS browsers, same-origin `fetch(..., { credentials: 'include' })` requests carry `Sec-Fetch-Site: same-origin` and are **accepted by the server without a manual `x-csrf-token` header** (cross-site and sibling `same-site` requests are still refused with `403`).
+
+Only legacy browsers or plain LAN HTTP deployments require the double-submit `x-csrf-token` header on non-GET/HEAD requests (`POST`, `PATCH`, `PUT`, `DELETE`, including `POST /fn/{name}`, `POST /query`, and `POST /ai`). When implementing a raw fallback, prefer `__Host-` cookies before unprefixed ones:
 
 ```js
 const BASE = `/api/v1/workspaces/${WS}/apps/${APP}`
