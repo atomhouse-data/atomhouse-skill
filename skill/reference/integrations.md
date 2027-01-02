@@ -13,7 +13,7 @@
 
 ## 2. Supported Connector Categories
 
-Run `node "$CLI" integration presets -a <app>` to inspect exact `config_schema`, `secret_schema`, and `source_schema` for the instance:
+Run `node "$CLI" integration presets -w WS -a <app>` to inspect exact `config_schema`, `secret_schema`, and `source_schema` for the instance:
 
 | Category | Built-in Connectors (`--kind`) |
 |---|---|

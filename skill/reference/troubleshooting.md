@@ -9,6 +9,13 @@ node "$CLI" doctor --base-url https://atomhouse.cn
 
 `doctor` reports `node_version`, `skill_version`, `base_url`, `origin_match`, `health_ok`, and `auth_ok` as JSON (never prints your token).
 
+Read `profile` as the local account alias and `user` as the signed-in identity. For compatibility `account` can be either a name or a user object. An unsuccessful `doctor` still exits with code 1. Use `status` and `next_action` before retrying.
+
+- `login_required` or `session_expired` means connect once or refresh a headless environment token. `approval_pending` means wait for the existing confirmation.
+- Installer `doctor` can also report `installation_missing` or `duplicate_installation`. Inspect the selected scope and real paths before making changes.
+- `profile_mismatch` means verify the deployment and profile. Check `context show` before switching.
+- `network_error` or `auth_check_failed` means investigate connectivity before logging in again. `access_denied` requires checking permissions.
+
 ## Common Issues
 
 | Error / Symptom | Likely Cause | Fix |
@@ -43,4 +50,13 @@ For PowerShell use `$env:NODE_USE_ENV_PROXY = "1"` before `node $CLI doctor`. Us
 
 Inspect `skill_dir`, `skill_version` and `other_installations` from the installed script's `doctor`. It checks common user and project locations. Multiple agents can legitimately have separate copies. Compare versions, use the intended script's absolute path, and update only that copy. Refresh the host registry after an update. Don't delete other agents' installations.
 
-Authenticated bootstrap via connect, whoami or workspace info can download and replace files when the server reports a newer version. The built-in development checkout guard normally skips auto-updates. Set ATOMHOUSE_NO_AUTO_UPGRADE=1 or pass --no-upgrade to suppress the download. This still sends the installed version. Run `upgrade --check` for a read-only version check. Run `upgrade` only for an intended update on the chosen origin. Re-read updated instructions before continuing.
+Since 0.17.1, authenticated `connect`, `whoami` and `workspace info` send the installed version and only report available updates. They never download or replace skill files. On older clients that support it, pass `--no-upgrade` to prevent an automatic update.
+
+## Version check failed
+
+If an operation returns `SKILL_UPGRADE_REQUIRED`, stop that operation and tell the user which version is required if known. Keep the current account and deployment. Only upgrade with explicit user authorization. Do not start another login or switch tools to bypass the restriction.
+
+If `upgrade` reports `Skill version mismatch`, the instance advertises a different version from the downloaded ZIP. No files were installed. Retry after the instance has synchronized its release files.
+
+`upgrade --check` is read-only. If it fails with `Cannot verify the server skill version`, or an older CLI reports `latest: null` alongside `update_available: false`, the update status is **unknown**. Report that verification failed. Check the selected origin, network and proxy settings with `doctor`, then retry the check. Only report that no newer version is available when both versions are known and the successful check returns `update_available: false`.
+Run `upgrade` only for an intended update on the chosen origin. Re-read updated instructions before continuing.

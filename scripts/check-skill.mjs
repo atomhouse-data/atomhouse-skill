@@ -29,7 +29,7 @@ export function checkSkill(files) {
         throw new Error(key + ': unknown command ' + cmd)
       }
       if (help && cmd !== 'sql' && sub && !sub.startsWith('-') &&
-          !help.split('\n').some(row => row.trim().startsWith(cmd + ' ' + sub + ' '))) {
+          !help.split('\n').some(row => row.trim() === cmd + ' ' + sub || row.trim().startsWith(cmd + ' ' + sub + ' '))) {
         throw new Error(key + ': unknown subcommand ' + cmd + ' ' + sub)
       }
       for (const [, flag] of line.matchAll(/(?:^|[\s[])(--?[a-z][a-z-]*)\b/g)) {

@@ -73,7 +73,9 @@ test('antigravity resolves default global and project-local skills directories',
       resolveTarget({ target: 'antigravity', project: true }).root,
       path.join(process.cwd(), '.agents', 'skills'),
     )
-    assert.throws(() => resolveTarget({ target: 'codex', project: true }), /--project/)
+    assert.equal(resolveTarget({ target: 'codex', project: true }).root, path.resolve('.agents/skills'))
+    assert.equal(resolveTarget({ target: 'cursor', project: true }).root, path.resolve('.cursor/skills'))
+    assert.throws(() => resolveTarget({ target: 'workbuddy', project: true }), /--project/)
   } finally {
     if (old === undefined) delete process.env.ANTIGRAVITY_HOME
     else process.env.ANTIGRAVITY_HOME = old

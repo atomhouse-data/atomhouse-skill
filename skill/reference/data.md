@@ -2,7 +2,9 @@
 
 ## Read-only analysis
 
-Use `sql -w WS -a APP` for one app. For multiple apps in the **same workspace**, owner/admin can use read-only `workspace query` against `app_<slug>.<table>`. Check schemas, IDs, units and permissions first. Never change roles to make a report work. Cross-workspace queries must stay separate. Never expose raw customer data when totals suffice.
+Use `sql -w WS -a APP` for one app. For multiple apps in the **same workspace**, owner/admin can use read-only `workspace query` against `app_<slug>.<table>`. For cross-app comparisons verify join keys, units and permissions in each app. Never change roles to make a report work. Cross-workspace queries must stay separate. Never expose raw customer data when totals suffice.
+
+For a known table, a simple read such as `node "$CLI" sql "SELECT count(*) FROM orders" -w retail -a sales` needs no preliminary call. For joins, typed filters and aggregations, reuse a current schema from the same app and release or run `table describe` only for the tables in question. Recheck on a schema mismatch. Before altering an existing table, importing or writing rows, use `table describe` on the target in the correct live or draft context to verify the current schema and keys. Confirm the affected scope. Use supported table commands for row changes.
 
 Example: compare each store's paid orders with refunds. Replace names after inspecting the actual schemas. Aggregate each side before joining to avoid multiplying rows. This measures events in the period, including refunds for earlier orders. Example assumes UTC timestamps and amounts in the same currency and unit.
 
@@ -37,7 +39,7 @@ SELECT strftime(created_at, '%Y-%m-%d') AS day FROM t   -- substr() does NOT acc
 
 - Store dates as `DATE` or `YYYY-MM-DD` text, not raw `now()`.
 - **`SUM` returns string `Hugeint`**: `SUM(int_col)` serializes as text (`"21"`), while `COUNT` is a number. Cast in SQL (`CAST(SUM(x) AS BIGINT)`) or convert with `Number(...)` in JS.
-- **`GROUP BY` is strict**: every non-aggregated selected column must appear in `GROUP BY`. Always run `table describe <table> -a <app>` before writing SQL.
+- **`GROUP BY` is strict**: every non-aggregated selected column must appear in `GROUP BY`.
 
 ## 2. Column Defaults & Unique Constraints
 
@@ -49,7 +51,7 @@ SELECT strftime(created_at, '%Y-%m-%d') AS day FROM t   -- substr() does NOT acc
 Save a reusable read-only `SELECT` as a view (`SELECT * FROM in_stock`). Check draft compatibility before adding a view. Apps with unsupported definitions may not allow isolated drafts.
 
 ```bash
-node scripts/atomhouse.mjs table model create in_stock -a shop \
+node "$CLI" table model create in_stock -w WS -a shop \
   --sql "SELECT id, wine_id FROM bottles WHERE status = 'in_stock'" --sources bottles
 ```
 
@@ -88,10 +90,10 @@ type, size, sha256, owner, created_at). Do **not** put the bytes in DuckDB as a 
   and stream/parse it outside the query.
 
 ```bash
-node scripts/atomhouse.mjs object put photos/photo-123.jpg --file ./photo.jpg \
+node "$CLI" object put photos/photo-123.jpg -w WS --file ./photo.jpg \
   -a myapp --content-type image/jpeg
 # INSERT INTO photos (owner_id, key, content_type, size) VALUES (...)
-node scripts/atomhouse.mjs object get photos/photo-123.jpg -a myapp --out ./photo.jpg
+node "$CLI" object get photos/photo-123.jpg -w WS -a myapp --out ./photo.jpg
 ```
 
 ## 7. Limits

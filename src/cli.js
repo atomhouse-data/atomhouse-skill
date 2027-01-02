@@ -1,49 +1,58 @@
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
-import { unzipSync } from 'fflate'
-import { resolveTarget, targetNames, writeGenericEntry } from './targets.js'
-import { credentialPath, readAccountOrigin, readToken, removeToken, saveAccountBaseUrl, saveToken } from './credentials.js'
-import { runCli as runBundledCli } from '../skill/scripts/atomhouse.mjs'
+import { resolveTarget, TARGETS, findInstallation, writeGenericEntry } from './targets.js'
+import { credentialPath, removeToken, saveAccountBaseUrl, saveToken } from './credentials.js'
+import {
+  runCli as runBundledCli, shellArg, parseZipEntries, installSkillEntries, resolveBaseUrl,
+  detectAgentClientName, validateAccount, RESOURCE_HELP, versionIsNewer,
+} from '../skill/scripts/atomhouse.mjs'
 
 const help = `atomhouse-skill — install the AtomHouse skill
 
 Usage:
   npx atomhouse-skill add [--connect] [options]
   npx atomhouse-skill connect [options]
+  npx atomhouse-skill list [options]
   npx atomhouse-skill doctor [options]
+  npx atomhouse-skill upgrade [--check] [options]
+  npx atomhouse-skill capabilities [--json] [options]
   npx atomhouse-skill login [--wait] [options]
   npx atomhouse-skill claim <USER-CODE> [--account NAME]
   npx atomhouse-skill token set [--account NAME]
   npx atomhouse-skill token path [--account NAME]
   npx atomhouse-skill token clear [--account NAME]
-  npx atomhouse-skill <whoami|workspace|app|table|sql|object|site|fn|release> [args]
+  npx atomhouse-skill <whoami|logout|${Object.keys(RESOURCE_HELP).join('|')}> [args]
 
 Options:
   --target NAME   claude (default), antigravity, codex, dsh, cursor, workbuddy, or generic
                   generic needs --dir; the others use their home skills directory
-  --project       Install into the project skills directory (./.claude/skills or ./.agents/skills)
+  --project       Project scope for claude, cursor, codex or antigravity
+  --account NAME  Use the named profile and ignore ATOMHOUSE_TOKEN
+  --json          Structured auth results for connect, login and claim
   --dir PATH      Install into an explicit skills directory
   --base-url URL  Use another AtomHouse instance (e.g. https://atomhouse.cloud)
   --connect       After \`add\`, immediately run \`connect\` (returns summary if signed in, or auth link)
-  --force         Replace an existing skill directory
+  --force         Update an existing installation in place
+  --allow-downgrade  Permit an older version only with --force
+  --no-context    Ignore project defaults for this command
   --yes           Accepted for non-interactive scripts
   -h, --help      Show this help
 
 With no --target/--dir, an interactive terminal asks which agent you are installing for.
-Non-interactive installs and --yes default to --target claude; scripts should pass --target.
+Non-interactive installs use the detected agent or Claude Code. Scripts should pass --target.
 Other filesystem agents: use --target generic --dir /path/to/skills.
 Token commands store credentials under ~/.atomhouse_cfg/credentials/, mode 600.
 
 \`doctor\` checks the installed skill, the AtomHouse health endpoint, and whether
-$ATOMHOUSE_TOKEN can read /auth/me. It never prints the token.
+the selected credential can read /auth/me. It never prints the token.
 
 The package bundles a default skill, so \`add\` works offline. Use
 --base-url https://atomhouse.cloud for the international service, or another
 instance URL for a self-hosted one. No token is stored by \`add\`.
-After installing, run \`login\` once to authorize this machine and read the
+After installing, run the printed \`connect\` command to authorize this machine and read the
 installed INSTALL.md for the next steps.`
 
 export function skillsDir({ project = false, dir } = {}) {
@@ -64,6 +73,7 @@ export function parseArgs(argv) {
     args.command !== 'add' &&
     args.command !== 'list' &&
     args.command !== 'doctor' &&
+    args.command !== 'upgrade' &&
     args.command !== 'token' &&
     args.command !== 'login'
   ) {
@@ -87,15 +97,20 @@ export function parseArgs(argv) {
     else if (arg.startsWith('--dir=')) args.dir = arg.slice('--dir='.length)
     else if (arg === '--account') args.account = take()
     else if (arg.startsWith('--account=')) args.account = arg.slice('--account='.length)
+    else if (arg === '--check' && args.command === 'upgrade') args.check = true
     else if (arg === '--wait' && args.command === 'login') args.wait = true
     else if (arg === '--connect' && args.command === 'add') args.connect = true
     else if (arg === '--project') args.project = true
     else if (arg === '--force') args.force = true
+    else if (arg === '--allow-downgrade' && ['add', 'upgrade'].includes(args.command)) args.allowDowngrade = true
+    else if (arg === '--no-context' && args.command === 'doctor') args.noContext = true
     else if (arg === '--allow-insecure-http') args.allowInsecureHttp = true
     else if (arg === '--yes' || arg === '-y') args.yes = true
     else if (arg === '-h' || arg === '--help') args.command = 'help'
     else throw new Error(`unknown option "${arg}"`)
   }
+  if (args.allowDowngrade && !args.force) throw new Error('--allow-downgrade requires --force')
+  if (args.account !== undefined) validateAccount(args.account)
   return args
 }
 
@@ -113,8 +128,8 @@ export function validateBaseUrl(raw, { allowInsecureHttp = false } = {}) {
   if (url.protocol === 'http:' && !isLoopback && !allowInsecureHttp) {
     throw new Error(`refusing plaintext http:// for non-local host "${url.hostname}" (use https:// or --allow-insecure-http)`)
   }
-  if (url.username || url.password) {
-    throw new Error('base URL must not contain credentials')
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error('base URL must not contain credentials, a query or a fragment')
   }
   url.pathname = url.pathname.replace(/\/+$/, '')
   return url.toString().replace(/\/$/, '')
@@ -145,65 +160,42 @@ export function extractSkill(files) {
   return { name: root, files: names.map((name) => [name, files[name]]) }
 }
 
-/** Put the executable MCP client beside the markdown skill. A skill that documents JS calls
- * should carry the implementation, otherwise an offline install has only prose. */
-async function installClient(target) {
-  const source = fileURLToPath(new URL('../src/mcp', import.meta.url))
-  await cp(source, path.join(target, 'mcp'), { recursive: true })
+async function localEntries(dir, prefix = '') {
+  const entries = []
+  for (const item of await readdir(dir, { withFileTypes: true })) {
+    if (item.name.startsWith('.')) continue
+    const file = path.join(dir, item.name)
+    const relPath = prefix + item.name
+    if (item.isDirectory()) entries.push(...await localEntries(file, relPath + '/'))
+    if (item.isFile()) entries.push({ relPath, data: await readFile(file) })
+  }
+  return entries
 }
 
-async function install({ baseUrl, targetRoot, force, targetKind }) {
-  const bundled = fileURLToPath(new URL('../skill', import.meta.url))
-  if (!baseUrl) {
-    const target = path.join(targetRoot, 'atomhouse')
-    if ((await stat(target).catch(() => null)) && !force) {
-      throw new Error(`${target} already exists; pass --force to replace it`)
-    }
-    await rm(target, { recursive: true, force: true })
-    await mkdir(targetRoot, { recursive: true })
-    await cp(bundled, target, { recursive: true })
-    await installClient(target)
-    if (targetKind === 'generic') await writeGenericEntry(target)
-    return target
+async function install({ baseUrl, resolved, force, allowDowngrade }) {
+  const target = await findInstallation(resolved)
+  if (await stat(target).catch(() => null)) {
+    if (!force) throw new Error(`${target} already exists. Use --force to update in place.`)
+    const body = await readFile(path.join(target, 'SKILL.md'), 'utf8')
+    if (!/^name:\s*atomhouse\s*$/m.test(body)) throw new Error(`Not an AtomHouse installation: ${target}`)
   }
-  const response = await fetch(`${baseUrl}/api/v1/skill.zip`, {
-    headers: { accept: 'application/zip' },
-    signal: AbortSignal.timeout(60_000),
-  })
-  if (!response.ok) {
-    throw new Error(`download failed: ${response.status} ${response.statusText}`)
+  let entries
+  if (baseUrl) {
+    const response = await fetch(`${baseUrl}/api/v1/skill.zip`, {
+      headers: { accept: 'application/zip' },
+      signal: AbortSignal.timeout(60_000),
+    })
+    if (!response.ok) throw new Error(`download failed: ${response.status} ${response.statusText}`)
+    const bytes = Buffer.from(await response.arrayBuffer())
+    if (!bytes.length || bytes.length > 20 * 1024 * 1024) throw new Error('the downloaded archive is empty or too large')
+    entries = parseZipEntries(bytes)
+  } else {
+    entries = await localEntries(fileURLToPath(new URL('../skill', import.meta.url)))
   }
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  if (bytes.byteLength === 0 || bytes.byteLength > 20 * 1024 * 1024) {
-    throw new Error('the downloaded archive is empty or too large')
-  }
-  const archive = unzipSync(bytes)
-  const skill = extractSkill(archive)
-  const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
-  let totalBytes = 0
-  for (const [, body] of skill.files) {
-    totalBytes += body?.byteLength ?? 0
-    if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
-      throw new Error('the downloaded archive exceeds maximum uncompressed size (50 MiB)')
-    }
-  }
-  const target = path.join(targetRoot, skill.name)
-  if ((await stat(target).catch(() => null)) && !force) {
-    throw new Error(`${target} already exists; pass --force to replace it`)
-  }
-  await rm(target, { recursive: true, force: true })
-  const resolvedRoot = path.resolve(targetRoot)
-  for (const [entry, body] of skill.files) {
-    const destination = path.resolve(resolvedRoot, entry)
-    if (!destination.startsWith(resolvedRoot + path.sep)) {
-      throw new Error(`unsafe archive entry: ${entry}`)
-    }
-    await mkdir(path.dirname(destination), { recursive: true })
-    await writeFile(destination, body, { mode: 0o644 })
-  }
-  await installClient(target)
-  if (targetKind === 'generic') await writeGenericEntry(target)
-  return target
+  entries.push(...await localEntries(fileURLToPath(new URL('./mcp', import.meta.url)), 'mcp/'))
+  const result = await installSkillEntries({ entries, targetDir: target, force, allowDowngrade })
+  if (resolved.target === 'generic') await writeGenericEntry(target)
+  return { target, ...result }
 }
 
 /** Sign this machine in with the platform's device flow.
@@ -212,10 +204,10 @@ async function install({ baseUrl, targetRoot, force, targetKind }) {
  * token is written to the same private credential file the MCP client reads, never printed.
  */
 async function login(args) {
-  const baseUrl = validateBaseUrl(args.baseUrl || 'https://atomhouse.cn', { allowInsecureHttp: args.allowInsecureHttp })
+  const { baseUrl } = await resolveBaseUrl(args)
   const account = args.account || 'default'
   const started = await postJson(`${baseUrl}/api/v1/auth/device`, {
-    client_name: 'atomhouse-skill',
+    client_name: args.target ? selectedTarget(args).label : detectAgentClientName(),
   })
   const deviceCode = started.device_code
   if (!deviceCode) throw new Error('the instance did not return a device code')
@@ -267,52 +259,29 @@ async function postJson(url, body) {
   return parsed
 }
 
-async function doctor(args) {
-  const resolved = resolveTarget({ target: args.target || 'claude', project: args.project, dir: args.dir })
-  const root = resolved.root
-  const target = path.join(root, 'atomhouse')
-  const skillFile = path.join(target, 'SKILL.md')
-  const baseUrl = args.baseUrl ? validateBaseUrl(args.baseUrl, { allowInsecureHttp: args.allowInsecureHttp }) : 'https://atomhouse.cn'
-  let failed = false
-  const check = (ok, message) => {
-    console.log(`${ok ? '✓' : '✗'} ${message}`)
-    if (!ok) failed = true
-  }
-  try {
-    const body = await readFile(skillFile, 'utf8')
-    const name = body.match(/^name:\s*(\S+)/m)?.[1]
-    check(name === 'atomhouse', `skill installed at ${skillFile}`)
-  } catch {
-    check(false, `no skill at ${skillFile}; run: npx atomhouse-skill add`)
-  }
-  try {
-    const health = await fetch(`${baseUrl}/healthz`, { signal: AbortSignal.timeout(15_000) })
-    check(health.ok, `${baseUrl}/healthz`)
-  } catch (error) {
-    check(false, `${baseUrl}/healthz: ${error.message}`)
-  }
-  const account = args.account || 'default'
-  const token = await readToken({ account })
-  if (!token) {
-    console.log('• No token found; run: npx atomhouse-skill login')
-  } else {
-    const savedOrigin = await readAccountOrigin(account)
-    const targetOrigin = new URL(baseUrl).origin
-    if (!process.env.ATOMHOUSE_TOKEN && savedOrigin && savedOrigin !== targetOrigin) {
-      check(false, `stored token for account "${account}" is bound to ${savedOrigin}, not ${targetOrigin}`)
-    } else {
-      try {
-        const me = await fetch(`${baseUrl}/api/v1/auth/me`, {
-          headers: { authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(15_000),
-        })
-        check(me.ok, me.ok ? 'token accepted; account identity confirmed' : 'token rejected; obtain a new one')
-      } catch (error) {
-        check(false, `auth check failed: ${error.message}`)
-      }
-    }
-  }
-  if (failed) process.exitCode = 1
+function currentTarget() {
+  const client = detectAgentClientName()
+  return Object.keys(TARGETS).find(key => TARGETS[key].label === client) || 'claude'
+}
+
+function selectedTarget(args) {
+  return resolveTarget({ ...args, target: args.target || (args.dir ? 'generic' : currentTarget()) })
+}
+
+function scopeArgs(args) {
+  return [
+    ...(args.baseUrl ? ['--base-url', args.baseUrl] : []),
+    ...(args.account ? ['--account', args.account] : []),
+    ...(args.allowInsecureHttp ? ['--allow-insecure-http'] : []),
+  ]
+}
+
+async function delegate(argv, target) {
+  // Use the trusted npm implementation with the selected installation's paths and version.
+  // Never import JavaScript discovered in a project or update npm's cache as a skill.
+  const skillDir = target || (process.env.ATOMHOUSE_SKILL_DIR && path.resolve(process.env.ATOMHOUSE_SKILL_DIR))
+  const code = await runBundledCli(argv, { skillDir, commandPrefix: skillDir ? undefined : 'npx atomhouse-skill' })
+  if (code) process.exitCode = code
 }
 
 function chooseBaseUrl(args) {
@@ -331,16 +300,7 @@ const MCP_ONLY_CONFIG = `{
 }`
 
 async function chooseTarget(args) {
-  if (args.target || args.dir) {
-    return resolveTarget({
-      target: args.target || (args.dir ? 'generic' : 'claude'),
-      project: args.project,
-      dir: args.dir,
-    })
-  }
-  // A CI job or an agent-launched subprocess has no terminal. Keep the historical default
-  // rather than hanging on a prompt; scripts should say --target explicitly.
-  if (args.yes || !process.stdin.isTTY) return resolveTarget({ target: 'claude' })
+  if (args.target || args.dir || args.yes || !process.stdin.isTTY) return selectedTarget(args)
 
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
@@ -394,48 +354,75 @@ function readStdin() {
 }
 
 async function list(args) {
-  const root = resolveTarget({ target: args.target || 'claude', project: args.project, dir: args.dir }).root
+  const target = await findInstallation(selectedTarget(args))
+  const root = path.dirname(target)
   const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
-  const skills = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+  const skills = []
+  for (const entry of entries) {
+    if (entry.isDirectory() || (entry.isSymbolicLink() && (await stat(path.join(root, entry.name)).catch(() => null))?.isDirectory())) {
+      skills.push(entry.name)
+    }
+  }
   if (skills.length === 0) console.log(`No skills in ${root}`)
-  else console.log(`Skills in ${root}:\n${skills.map((name) => `  ${name}`).join('\n')}`)
+  else console.log(`Skills in ${root}:\n${skills.map(name => '  ' + name).join('\n')}`)
 }
 
-const DELEGATED_CLI_COMMANDS = new Set([
-  'connect',
-  'logout',
-  'claim',
-  'whoami',
-  'workspace',
-  'app',
-  'table',
-  'sql',
-  'object',
-  'site',
-  'fn',
-  'release',
-])
+const AUTH_COMMANDS = new Set(['connect', 'logout', 'claim', 'whoami', 'capabilities', 'login'])
+const RESOURCE_COMMANDS = new Set(['integrations', ...Object.keys(RESOURCE_HELP)])
 
-export async function main(argv) {
-  if (argv[0] && DELEGATED_CLI_COMMANDS.has(argv[0])) {
-    const code = await runBundledCli(argv)
-    if (code && !process.exitCode) process.exitCode = code
+async function installedSkill(resolved, diagnose = false) {
+  let target
+  try {
+    target = await findInstallation(resolved)
+  } catch (error) {
+    if (!diagnose || !error.installations) throw error
+    console.log(JSON.stringify({ ok: false, status: 'duplicate_installation', next_action: 'select_installation',
+      installations: error.installations }))
+    process.exitCode = 1
     return
   }
+  const body = await readFile(path.join(target, 'SKILL.md'), 'utf8').catch(() => '')
+  if (!/^name:\s*atomhouse\s*$/m.test(body)) {
+    if (diagnose) console.log(JSON.stringify({ ok: false, installed: false, skill_dir: target,
+      status: 'installation_missing', next_action: 'check_installation_path' }))
+    else console.error(`Missing AtomHouse SKILL.md in ${target}. Check --target, --project or --dir.`)
+    process.exitCode = 1
+    return
+  }
+  return target
+}
+
+// Only auth commands can consume these selectors. Resource commands have their own --target and --dir.
+async function delegateAuth(argv) {
+  const selectors = []
+  const command = []
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i]
+    if (flag === '--project' || /^--(target|dir)=/.test(flag)) selectors.push(flag)
+    else if (flag === '--target' || flag === '--dir') {
+      if (!argv[i + 1] || argv[i + 1].startsWith('-')) throw new Error(`${flag} needs a value`)
+      selectors.push(flag, argv[++i])
+    } else command.push(flag)
+  }
+  if (!selectors.length || command.includes('--help')) return delegate(command)
+  const resolved = selectedTarget(parseArgs(['list', ...selectors]))
+  const target = await installedSkill(resolved)
+  if (!target) return
+  if (resolved.target !== 'generic' && !command.some(arg => /^--client(=|$)/.test(arg))) {
+    command.push('--client', resolved.label)
+  }
+  return delegate(command, target)
+}
+
+export async function main(argv) {
+  if (RESOURCE_COMMANDS.has(argv[0])) return delegate(argv)
+  if (AUTH_COMMANDS.has(argv[0]) && !(argv[0] === 'login' && argv.includes('--wait'))) return delegateAuth(argv)
   const args = parseArgs(argv)
   if (args.command === 'help') {
     console.log(help)
     return
   }
-  if (args.command === 'login') {
-    // Captured stdout often reaches chat only after the command exits.
-    if (!args.wait && !process.stdout.isTTY) {
-      await runBundledCli(argv)
-      return
-    }
-    await login(args)
-    return
-  }
+  if (args.command === 'login') return login(args)
   if (args.command === 'token') {
     const account = args.account || 'default'
     if (args.subcommand === 'path') {
@@ -444,9 +431,12 @@ export async function main(argv) {
       await removeToken({ account })
       console.log(`Removed ${credentialPath(account)}`)
     } else if (args.subcommand === 'set') {
-      const token = process.env.ATOMHOUSE_TOKEN || await readStdin()
-      if (!token.trim()) throw new Error('paste a token on stdin or set ATOMHOUSE_TOKEN')
+      if (args.account && process.stdin.isTTY) throw new Error('Pipe the selected profile token via stdin')
+      const token = (!args.account && process.env.ATOMHOUSE_TOKEN) || await readStdin()
+      if (!token.trim()) throw new Error('Provide a non-empty token on stdin')
+      const { baseUrl } = await resolveBaseUrl(args)
       const file = await saveToken(token, { account })
+      await saveAccountBaseUrl(account, baseUrl)
       console.log(`Saved ${file} (mode 600)`)
     } else {
       throw new Error('token needs one of: set, path, clear')
@@ -457,41 +447,31 @@ export async function main(argv) {
     await list(args)
     return
   }
-  if (args.command === 'doctor') {
-    await doctor(args)
+  if (['doctor', 'upgrade'].includes(args.command)) {
+    const resolved = selectedTarget(args)
+    const target = await installedSkill(resolved, args.command === 'doctor')
+    if (!target) return
+    await delegate([args.command, ...scopeArgs(args), ...(args.check ? ['--check'] : []), ...(args.force ? ['--force'] : []),
+      ...(args.allowDowngrade ? ['--allow-downgrade'] : []), ...(args.noContext ? ['--no-context'] : [])], target)
+    if (args.command === 'upgrade' && !args.check && resolved.target === 'generic') await writeGenericEntry(target)
     return
   }
   const resolved = await chooseTarget(args)
   if (!resolved) return
-  const baseUrl = chooseBaseUrl(args)
-  const targetRoot = resolved.root
-  const target = await install({
-    baseUrl,
-    targetRoot,
-    force: args.force,
-    targetKind: resolved.target,
-  })
-  const skillFile = path.join(target, 'SKILL.md')
-  if (!(await stat(skillFile).catch(() => null))) {
-    throw new Error(`installation did not produce ${skillFile}`)
+  const { target, from, to } = await install({ baseUrl: chooseBaseUrl(args), resolved, force: args.force, allowDowngrade: args.allowDowngrade })
+  console.log(`Installed ${path.basename(target)} ${from ? from + ' -> ' : ''}${to} into ${target}`)
+  if (args.baseUrl) {
+    const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+    if (versionIsNewer(pkg.version, to)) console.warn(`The selected server supplied ${to}, older than this installer (${pkg.version}). Check installed command support before use.`)
   }
-  console.log(`Installed ${path.basename(target)} into ${target}`)
   console.log('Restart your agent or reload skills.')
-  if (args.connect) {
-    console.log('')
-    const connectArgs = ['connect']
-    if (baseUrl) connectArgs.push('--base-url', baseUrl)
-    if (args.account) connectArgs.push('--account', args.account)
-    const code = await runBundledCli(connectArgs)
-    if (code && !process.exitCode) process.exitCode = code
-    return
-  }
-  console.log('')
+  const client = resolved.target === 'generic' ? [] : ['--client', resolved.label]
+  const connectArgs = ['connect', ...scopeArgs(args), ...client]
+  if (args.connect) return delegate(connectArgs, target)
+  const script = path.join(target, 'scripts', 'atomhouse.mjs')
+  const command = parts => ['node', script, ...parts].map(shellArg).join(' ')
   console.log('Next:')
-  console.log('  1. Sign in once so this machine can reach AtomHouse:')
-  console.log(`     npx atomhouse-skill login${baseUrl ? ` --base-url ${baseUrl}` : ''}`)
-  console.log(`  2. Read the installed guide: ${path.join(target, 'INSTALL.md')}`)
-  console.log(`     The full usage guide is: ${path.join(target, 'SKILL.md')}`)
-  console.log('  3. Ask your agent to use the installed AtomHouse skill.')
-  console.log('Check the installation with: npx atomhouse-skill doctor')
+  console.log('  1. ' + command(connectArgs))
+  console.log('  2. ' + command(['doctor', ...scopeArgs(args)]))
+  console.log(`  3. Follow ${path.join(target, 'SKILL.md')}`)
 }

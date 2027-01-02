@@ -2,6 +2,8 @@
 
 Read this guide when the user asks to build a **native WeChat Mini Program (微信小程序)** backed by AtomHouse.
 
+**Preview scope.** WeChat DevTools previews the client only. A login token and the example below still target live APIs. For preview-only work use local fixtures or an authorized test backend. Test the draft function separately with `node "$CLI" fn test NAME -w WS -a APP --preview --release "$RELEASE_ID"`. Do not change live WeChat or merchant settings for a preview.
+
 ---
 
 ## 1. Do You Need an AtomHouse Site? (`site publish` / `site upload`)

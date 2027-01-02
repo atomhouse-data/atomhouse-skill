@@ -28,7 +28,10 @@ async function collectFiles(dir, prefix = 'atomhouse') {
 
 const files = await collectFiles(skillDir, 'atomhouse')
 checkSkill(files)
-const zipped = zipSync(files, { level: 6 })
+// Stable order and DOS timestamps keep the embedded archive identical after a test rebuild.
+const zipped = zipSync(Object.fromEntries(Object.keys(files).sort().map(key => [key, files[key]])), {
+  level: 6, mtime: new Date(1980, 0, 1),
+})
 await mkdir(outDir, { recursive: true })
 await writeFile(outFile, zipped)
 console.log(`Built ${outFile} (${zipped.byteLength} bytes, ${Object.keys(files).length} files)`)

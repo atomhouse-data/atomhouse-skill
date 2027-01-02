@@ -16,30 +16,55 @@ Examples below are independent. Reuse the same explicit workspace on every comma
 CLI="<skill-dir>/scripts/atomhouse.mjs"
 
 # Define a scoped role (row filter + column allowlist; pass --label for localized display names, e.g. Chinese)
-node "$CLI" app role set reader -a myapp --label '{"zh":"只读成员","en":"Reader"}' --description "Read own notes only" \
+node "$CLI" app role set reader -w WS -a myapp --label '{"zh":"只读成员","en":"Reader"}' --description "Read own notes only" \
   --json '{"tables":[{"table":"notes","can_read":true,"can_write":false,"read_filter":"owner_id = {user_id}","read_columns":["id","title","created_at"]}]}'
-
-# List roles, assign, revoke, or delete (create roles first; `admin` cannot be deleted)
-node "$CLI" app role list -a myapp
-node "$CLI" app role assign reader -a myapp --email alice@example.com
-node "$CLI" app role revoke -a myapp --email alice@example.com
-node "$CLI" app role delete reader -a myapp
 ```
 
-> **Pitfalls:**
-> - **Create the role before using it.** `app role assign` only accepts a role that already exists. New apps have only `admin`; there is no default `member`. Leaving an app with only `admin` leaves no non-admin role for invitations or site auto-approve — create at least one (e.g. `user`, `member`, `reader`, `editor`) before sharing with ordinary users. Skip placeholder roles for owner-only or backend-only apps.
-> - `app role assign` **only grants or replaces** a role — it **never revokes** access. Never run `assign admin` to clean up; use `app role revoke` (and `workspace member remove` to remove workspace membership).
-> - If a column referenced by `read_filter` (`owner_id = {user_id}`) is `NULL`, the row matches nobody. Ensure inserts/triggers populate `owner_id` (`NOT NULL`).
+### Verify role bindings
+
+For a new app, a change to access, or a question about who can use it, check the selected app. Skip for unrelated edits. The CLI returns role definitions, not a member directory.
+
+```bash
+node "$CLI" app role list -w WS -a myapp
+```
+
+- **Account → app role.** The creating account gets `admin`. Workspace membership, including `app create`'s `members`, does not assign an app role. `my_role` is the calling account's non-expired assignment. Do not assume the person chatting is that account. `assigned_counts` counts non-expired assignments per role. Zero means unassigned. Counts do not prove a specific identity, active workspace membership or a successful sign-in.
+- **Role → access.** Match the exact role ID to its tables, row filters and column lists. Built-in `admin` includes all tables even when the list is empty. `guest` describes anonymous permissions, never a member assignment or visitor count.
+- **Account → business record.** Where required, verify the signed-in user ID maps to the correct employee, store or customer. An app role alone does not select a store. Populate ownership keys from trusted identity and enforce scope server-side. Missing or ambiguous mappings must not fall back to all rows. Test both permitted and out-of-scope records.
+- **New users.** Managers can check `requests_open` and `auto_join`. When automatic joining is enabled, report `auto_join_role` and any `auto_join_expires_days` as a policy for eligible sign-ins, not an existing assignment. For older servers or missing fields report unknowns. Check member assignments and expiry in App → Permissions → Members, and automatic joining in the app settings. Never infer access from a link or a pending request.
+
+Only if authorized to assign an existing active workspace member permanently, confirm the target and current grant first. One account has one role per app. The following **replaces** the old role and clears its expiry. For a time limit use the console's member editor. Never grant admin as a workaround.
+
+```bash
+node "$CLI" app role assign reader -w WS -a myapp --atom-id "$ATOM_ID"
+```
+
+Verify the returned `atom_id`, `user_id` and `role` against the intended account and role. Recheck the role summary after changes. If a specific binding cannot be verified, say so. Keep unrelated identities private. To remove an assignment use `app role revoke` only on request. Deleting a role affects all its holders.
 
 ### Public site, Guest role & In-app sign-in
 
 Keep internal/personal sites **private (login-required)** by default. When an app genuinely needs to be public (such as a public portal, catalog, showcase, or public submission form), you may request public (no-login) site access. Once a site is public, **explicitly configure how visitors access data** so pages don't hit unhandled `401` errors:
 
 1. **Private site (default)** — only signed-in, authorized users can open the site; do **not** create `guest`.
-2. **Public site + in-app sign-in (`site-auth`, no `guest`)** — anyone can open the landing/public UI, and signed-in actions redirect via `https://<instance>/api/v1/site-auth?return=${encodeURIComponent(location.href)}` (check `/api/v1/auth/me` on load).
+2. **Public site + in-app sign-in (`site-auth`, no `guest`)** — anyone can open the landing/public UI, and signed-in actions follow the [sign-in flow for the site host](rest-api.md#identity-hosted-cloud-sso--logout).
 3. **Public site + `guest` role (optionally with in-app sign-in)** — create a `guest` role with minimal table permissions for anonymous browsing (`can_read: true`) or public form submission (`can_read: false, can_write: true`), and add an in-app `site-auth` sign-in button if visitors also need personal/member features.
 
-Public site access, automatic joining after sign-in, and anonymous data access are separate decisions. Public access exposes the page. Automatic joining grants a selected role to signed-in users. Neither requires granting anonymous data access. Keep approval or invitations for restricted audiences. Confirm before changing any of these settings.
+Public site access, automatic joining after sign-in, and anonymous data access are separate decisions. Public access exposes the page. Automatic joining grants a selected role to signed-in users. Neither requires granting anonymous data access. Keep approval or invitations for restricted audiences. Apply only the requested changes. The following are alternatives. Use the existing authorization when the user has specified the policy.
+
+```bash
+# Site access (admins toggle directly; other managers submit a review request for --public)
+node "$CLI" site access set -w WS -a myapp -s web --public --reason "Public product showcase with read-only catalog"
+node "$CLI" site access set -w WS -a myapp -s web --private
+
+# Automatic join for signed-in visitors (rejects admin/guest; opens requests_open automatically)
+node "$CLI" app auto-join -w WS -a myapp --enable --role reader
+node "$CLI" app auto-join -w WS -a myapp --disable
+
+# Read-only readiness check before handoff
+node "$CLI" app doctor -w WS -a myapp
+```
+
+For auto-join, omit `--expires-days` to preserve the current duration. Use 1–3650 whole days for new grants or an explicit `0` for permanent access. Disabling auto-join keeps existing grants and does not close access requests.
 
 A role named **`guest`** is the only role for unauthenticated visitors. Only the tables you grant are reachable, under the same row filters and column lists; `can_write: true` with `can_read: false` is allowed for public submission forms (insert only, never update or delete). The guest role cannot be assigned to a member.
 
@@ -47,7 +72,7 @@ A role named **`guest`** is the only role for unauthenticated visitors. Only the
 
 ```bash
 # Minimal anonymous read/submit example (guest_ai & guest_functions stay off by default):
-node "$CLI" app role set guest -a myapp \
+node "$CLI" app role set guest -w WS -a myapp \
   --json '{"tables":[
     {"table":"posts","can_read":true,"can_write":false,"read_filter":"published = true"},
     {"table":"leads","can_read":false,"can_write":true}
@@ -57,7 +82,7 @@ node "$CLI" app role set guest -a myapp \
 - `guest_ai: true` → anonymous `POST .../ai` is accepted, using the workspace-configured model (visitors cannot choose a model).
 - `guest_functions: true` → anonymous `POST .../fn/{name}` is accepted.
 - Both default to `false`; omit a flag when updating the role to leave it unchanged. They apply only to the role named `guest`.
-- The guest's table permissions still apply inside AI tools and functions: row filters and readable columns hold, inserts are allowed where `can_write`, but updates and deletes are refused.
+- Before enabling `guest_functions`, inspect `fn list -w WS -a APP` and review all enabled HTTP handlers. Caller-mode functions use guest policies. **Service-mode functions can read and write all app rows and columns**, even for anonymous callers. Check authorization, field allowlists and output filtering inside each handler. If identity is unknown, verify it before exposing functions.
 - Anonymous API calls need **no** `Authorization` header or cookie. They are rate-limited per visitor IP. Without the guest role (or the relevant switch) the endpoint answers `401 authentication required`.
 
 ### Object Storage ACL (`owner_id` + `visibility`)
@@ -69,18 +94,18 @@ Every stored object carries `owner_id`, `visibility` (`app` | `private` | `users
 - **`roles`**: `owner_id`, admins, and members holding any role in `allowed_roles` can read.
 
 ```bash
-node "$CLI" object put receipts/u1.pdf --file ./u1.pdf -a myapp --visibility private
-node "$CLI" object acl receipts/u1.pdf -a myapp --visibility users --users alice01,bob@example.com
+node "$CLI" object put receipts/u1.pdf --file ./u1.pdf -w WS -a myapp --visibility private
+node "$CLI" object acl receipts/u1.pdf -w WS -a myapp --visibility users --users alice01,bob@example.com
 ```
 
 ## 3. Access Requests & Invitations
 
 ```bash
 # Review pending access requests (as workspace owner/admin)
-node "$CLI" app access list -a myapp --status pending
-node "$CLI" app access review "$REQUEST_ID" -a myapp --approve --note "Welcome"
+node "$CLI" app access list -w WS -a myapp --status pending
+node "$CLI" app access review "$REQUEST_ID" -w WS -a myapp --approve --note "Welcome"
 # Request access (as a member without access)
-node "$CLI" app access request -a myapp --capability read --reason "Need dashboard access"
+node "$CLI" app access request -w WS -a myapp --capability read --reason "Need dashboard access"
 ```
 
 To add an existing user to the workspace via CLI: `node "$CLI" workspace member add --atom-id <id> --role member` (or `--email`). For invitation codes use Workspace → Members → Manage invitation codes. For authorized console integrations the REST contract is `POST /api/v1/workspaces/{ws}/invitations` with `{"email":"...","role":"member"}` (or `{"role":"member"}` for an invitation code), optionally with `"app":{"app":"myapp","role":"reader"}`.
@@ -112,7 +137,7 @@ node "$CLI" workspace test-account return -w WS
 |---|---|---|
 | `401` | Missing/expired token or session | For the Agent follow [connection steps](../INSTALL.md). In the app check the user session and cookie or bearer flow. |
 | `403` | Insufficient workspace/app role, or `x-csrf-token` missing on browser write | Assign narrower/appropriate role, or include `x-csrf-token` |
-| `404` | Unknown app, table, site, or release | Check `workspace info` and `table list -a <app>` |
+| `404` | Unknown app, table, site, or release | Confirm the target and use `table list -w WS -a APP` for a missing table |
 | `409` | Slug/key conflict or duplicate primary key | Use a distinct slug or `table update` instead of `insert` |
 | `422` | Validation error (schema, SQL syntax, missing required arg) | Run `table describe` and check types/constraints |
 | `429` | Rate limit or quota exceeded | Back off on temporary throttling. Check usage before retrying a quota failure. |

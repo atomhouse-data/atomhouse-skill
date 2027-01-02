@@ -63,25 +63,28 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
 ### Identity, Hosted Cloud SSO & Logout
 
 - **Current user**: `fetch('/api/v1/auth/me', { credentials: 'include' })`
+- **Role-aware UI**: for signed-in users fetch `GET ${BASE}/access` with session credentials. Use `role.name` for the app role ID, not `workspace_role`, a translated label or an editable profile field. Handle a denied request, missing role, expired grant or null capability without showing protected data. Refresh after a role change. Enforce access on the server even when a button is hidden. See [role bindings](access.md#verify-role-bindings).
 - **Hosted AtomHouse Cloud**:
   - Normal sites sign visitors in through the platform gate automatically. **Do not** build a password login/registration form in the page, and do not call `/auth/login` or `/auth/register`.
   - **Public-access sites** needing user identity:
-    - On subdomain or custom-domain sites use the deployment’s site sign-in URL with an encoded return URL, e.g. `https://<api-origin>/api/v1/site-auth?return=${encodeURIComponent(location.href)}`.
-    - On self-hosted path-based sites (`/s/{ws}/{site}/` sharing the console origin): `/api/v1/site-auth` looks up sites by host and will return "site not found"; redirect unauthenticated users to `/app/#/login` (or `${location.origin}/app/#/login`) instead. Note: sharing the console origin can cause multi-instance cookie collisions; configure `site_origin` on self-hosted deployments for isolated site domains and `/api/v1/site-auth` support.
+    - On subdomain or custom-domain sites use the relative site sign-in URL with an encoded return URL: `/api/v1/site-auth?return=${encodeURIComponent(location.href)}` (never hardcode a platform domain).
+    - On self-hosted path-based sites (`/site/{ws}/{site}/` sharing the console origin): `/api/v1/site-auth` looks up sites by host and will return "site not found"; redirect unauthenticated users to `/app/#/login` (or `${location.origin}/app/#/login`) instead. Note: sharing the console origin can cause multi-instance cookie collisions; configure `site_origin` on self-hosted deployments for isolated site domains and `/api/v1/site-auth` support.
 - **Logout**: `fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': csrfToken() } })`, then `location.reload()` (never leave app UI on screen after logout).
 
 ### Anonymous Guest Access (Public Sites Without Login)
 
-When an app defines a role named `guest` (`node "$CLI" app role set guest -a <app> ...`), unauthenticated visitors on public sites can call `GET /tables/{table}/rows` and `POST /tables/{table}/rows` (insert-only, enforced by table permissions, `read_filter`, and `read_columns`), plus `POST /fn/{name}` (if `guest_functions: true`) and `POST /ai` (if `guest_ai: true`), **without** signing in, sending session cookies, or passing `x-csrf-token`. `PATCH` and `DELETE` are always refused for anonymous visitors, and anonymous calls are rate-limited per IP:
+When an app defines a role named `guest` (`node "$CLI" app role set guest -w WS -a <app> ...`), unauthenticated visitors on public sites can call `GET /tables/{table}/rows` and `POST /tables/{table}/rows` (insert-only, enforced by table permissions, `read_filter`, and `read_columns`), plus `POST /fn/{name}` (if `guest_functions: true`) and `POST /ai` (if `guest_ai: true`), **without** signing in, sending session cookies, or passing `x-csrf-token`. `PATCH` and `DELETE` are always refused for anonymous visitors, and anonymous calls are rate-limited per IP. HTTP service functions have [separate authorization requirements](access.md#public-site-guest-role--in-app-sign-in).
+
+Run this example only for signed-out visitors. For guest preview, open a signed preview link in an isolated signed-out browser, verify the preview banner and a draft-only marker before submitting. `credentials: 'omit'` drops the preview cookie and can target live data. Never retry without the cookie. Use an explicit CLI release ID for draft table checks if guest preview cannot be verified.
 
 ```js
-// Public read & write-only form submission (no cookie or x-csrf-token required when `guest` role exists)
-const list = await fetch(`${BASE}/tables/posts/rows?limit=20`, { credentials: 'omit' })
+// Signed-out session only. Keep the preview cookie. For signed-in actions use api() with CSRF.
+const list = await fetch(`${BASE}/tables/posts/rows?limit=20`, { credentials: 'same-origin' })
 if (!list.ok) throw new Error(`Guest read failed (${list.status})`)
 const posts = rowsToObjects(await list.json())
 const submitted = await fetch(`${BASE}/tables/leads/rows`, {
   method: 'POST',
-  credentials: 'omit',
+  credentials: 'same-origin',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ values: { name: 'Ada', message: 'Hello' } }),
 })
@@ -92,6 +95,7 @@ if (!submitted.ok) throw new Error(`Submission failed (${submitted.status})`)
 
 | Method | Path | Body / Query | Returns |
 |---|---|---|---|
+| `GET` | `/access` | — | current account’s app `role`, `capability`, `role_expired` and `role_expires_at` |
 | `GET` | `/tables` | — | tables and views in this app |
 | `GET` | `/tables/{table}` | — | columns, types, nullability, primary key |
 | `GET` | `/tables/{table}/rows` | `?limit=50&offset=0&order=col:desc&count=true&filter=col:op:val` | `{columns, rows, row_count}` |
@@ -125,8 +129,9 @@ See [room messages and shared state](realtime.md#high-frequency-realtime-rooms-g
 
 ### Browser CSP & Asset Bundling Rules
 
+- **Relative asset paths (avoid white-screen 404s)**: always reference JS/CSS/images with relative paths (`./assets/...`), and set `base: './'` in Vite/bundlers so built apps work under both subdomains and `/site/{ws}/{site}/` path-based hosts.
 - **No external CDNs**: CSP blocks `unpkg.com`, `cdn.jsdelivr.net`, `fonts.googleapis.com`, and external `<img>` URLs. Bundle scripts/styles/fonts locally and upload via `site upload` (use inline SVG or `data:` for icons).
-- **File size & cache**: max **8 MiB** per uploaded file (base64 expands by ~33%). Respect the returned Cache-Control and ETag headers. Responses may be private or uncached.
+- **File size, cache & incremental uploads**: max **8 MiB** per uploaded file (base64 expands by ~33%). `site upload --dir` overwrites matching paths incrementally and does **not** delete old hashed files from previous builds. Respect the returned Cache-Control and ETag headers. Responses may be private or uncached.
 - **External `fetch()` from the browser**: blocked by default unless allowlisted via `site origins set` (for public APIs) or proxied via a JS function (`site connection set` + `atomhouse.http.request`).
 
 ## 2. External Server-to-Server Runtime Calls

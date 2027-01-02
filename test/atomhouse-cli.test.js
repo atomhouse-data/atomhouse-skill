@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { unzipSync, zipSync } from 'fflate'
-import { credentialPath, detectAgentClientName, parseZipEntries, runCli } from '../skill/scripts/atomhouse.mjs'
+import { credentialPath, detectAgentClientName, parseZipEntries, parseSkillVersion, runCli } from '../skill/scripts/atomhouse.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -269,12 +269,39 @@ test('resource commands (workspace, app, table, sql, object, site, fn, release) 
     assert.equal(siteDlArg.args.path, 'index.html')
     assert.equal(siteDlArg.args.release, 'draft')
 
+    const keys = await runOk(['fn', 'config', '-a', 'demo'])
+    assert.equal(keys.tool, 'list_app_config_keys')
+    assert.equal(keys.args.app, 'demo')
     const fnRes = await runOk(['fn', 'deploy', 'greet', '--file', localTxt, '-a', 'demo', '--method', 'POST', '--timeout-ms', '3000', '--release', 'draft'])
     assert.equal(fnRes.tool, 'deploy_function')
     assert.equal(fnRes.args.name, 'greet')
     assert.equal(fnRes.args.source, 'hi atomhouse')
     assert.equal(fnRes.args.method, 'post')
     assert.equal(fnRes.args.timeout_ms, 3000)
+
+    assert.equal(fnRes.args.run_as, undefined)
+    const deploy = ['fn', 'deploy', 'greet', '-a', 'demo', '--file', localTxt]
+    assert.equal((await runOk([...deploy, '--run-as', 'service'])).args.run_as, 'service')
+    await assert.rejects(runOk([...deploy, '--run-as', 'admin']), /--run-as/)
+    await assert.rejects(runOk(['fn', 'test', 'greet', '-a', 'demo', '--run-as', 'service']), /only supported/)
+    const accessReview = ['app', 'access', 'review', 'r1', '-a', 'demo']
+    for (const [flag, expected] of [['--approve', 'approved'], ['--reject', 'rejected']]) {
+      const result = await runOk([...accessReview, flag])
+      assert.equal(result.tool, 'review_access_request')
+      assert.equal(result.args.decision, expected)
+    }
+    await assert.rejects(runOk([...accessReview, '--approve', '--reject']), /Cannot combine/)
+    const join = ['app', 'auto-join', '-a', 'demo', '--enable', '--role', 'reader']
+    for (const days of ['', ' ', '0.5', '-1', '3651', '1e2']) {
+      await assert.rejects(runOk([...join, '--expires-days', days]), /--expires-days/)
+    }
+    for (const days of [null, '', 0.5, 3651]) {
+      await assert.rejects(runOk([...join, '--json', JSON.stringify({ expires_days: days })]), /expires_days/)
+    }
+    for (const days of [0, 1, 3650]) {
+      assert.equal((await runOk([...join, '--expires-days', String(days)])).args.expires_days, days)
+    }
+    assert.equal((await runOk(join)).args.expires_days, undefined)
 
     const fnTest = await runOk(['fn', 'test', 'greet', '--file', localTxt, '-a', 'demo', '--method', 'post', '--body', '{"items":[1,2]}'])
     assert.equal(fnTest.tool, 'test_function')
@@ -377,7 +404,7 @@ test('build-zip.mjs packs SKILL.md, INSTALL.md, scripts/atomhouse.mjs, and refer
   assert.ok(!names.includes('atomhouse/reference/auth.md'))
   assert.ok(!names.includes('atomhouse/reference/pitfalls.md'))
   const main = Buffer.from(entries['atomhouse/SKILL.md']).toString('utf8')
-  const index = main.split('## Choose the shortest workflow')[1].split('\n## ')[0]
+  const linkedGuides = new Set([...main.matchAll(/\]\(reference\/([^#)]+)(?:#[^)]*)?\)/g)].map(match => match[1]))
   const guides = names.filter(name => name.startsWith('atomhouse/reference/') && name.endsWith('.md'))
   for (const file of ['build.md', 'releases.md', 'realtime.md']) {
     assert.ok(guides.includes('atomhouse/reference/' + file), file)
@@ -398,7 +425,7 @@ test('build-zip.mjs packs SKILL.md, INSTALL.md, scripts/atomhouse.mjs, and refer
     for (const name of guides) {
       assert.equal(path.posix.dirname(name), 'atomhouse/reference')
       const file = path.posix.basename(name)
-      if (file !== 'README.md') assert.ok(index.includes('](reference/' + file + ')'), file)
+      if (file !== 'README.md') assert.ok(linkedGuides.has(file), file)
       assert.deepEqual(await readFile(path.join(skillDir, 'reference', file)), Buffer.from(entries[name]))
     }
   } finally {
@@ -582,81 +609,102 @@ test('claim --wait polls until approved and times out cleanly', async () => {
   }
 })
 
-test('whoami sends skill_version and auto-upgrades when server reports skill_update', async () => {
-  const skillRoot = await mkdtemp(path.join(tmpdir(), 'ah-skill-auto-'))
+test('bootstrap reports manual updates without downloading or changing the installation', async () => {
+  const skillRoot = await mkdtemp(path.join(tmpdir(), 'ah-skill-notice-'))
   const prevTok = process.env.ATOMHOUSE_TOKEN
   const prevNoUpg = process.env.ATOMHOUSE_NO_AUTO_UPGRADE
   process.env.ATOMHOUSE_TOKEN = 'test_tok'
   delete process.env.ATOMHOUSE_NO_AUTO_UPGRADE
-
-  const zipBytes = zipSync({
-    'atomhouse/SKILL.md': Buffer.from('---\nname: atomhouse\nversion: 0.8.0\n---\n# upgraded\n'),
-    'atomhouse/scripts/atomhouse.mjs': Buffer.from('#!/usr/bin/env node\n// upgraded\n'),
-  })
-
+  const files = {
+    'SKILL.md': '---\nname: atomhouse\nversion: 0.14.0\n---\n',
+    'scripts/atomhouse.mjs': '// installed\n',
+    '_skillhub_meta.json': '{"version":"0.14.0"}',
+  }
   try {
-    await mkdir(path.join(skillRoot, 'scripts'), { recursive: true })
-    await writeFile(path.join(skillRoot, 'SKILL.md'), '---\nname: atomhouse\nversion: 0.6.0\n---\n# old\n')
-    await writeFile(path.join(skillRoot, 'scripts', 'atomhouse.mjs'), '// old\n')
-
-    let seenVersion = null
-    const mockFetch = async (url, init = {}) => {
-      if (url.endsWith('/api/v1/mcp')) {
+    await mkdir(path.join(skillRoot, 'scripts'))
+    for (const [name, contents] of Object.entries(files)) await writeFile(path.join(skillRoot, name), contents)
+    for (const argv of [
+      ['connect'], ['connect', '--json'], ['whoami'], ['workspace', 'info'],
+      ['workspace', 'info', '--full', '-w', 'team'], ['whoami', '--no-upgrade'],
+      ['whoami', '--full'],
+    ]) {
+      const requests = []
+      const noticeKey = argv.includes('--full') ? 'skill_update_notice' : 'skill_update'
+      const mockFetch = async (url, init) => {
+        requests.push(url)
         const body = JSON.parse(init.body)
-        seenVersion = body.params?.arguments?.skill_version
-        return new Response(
-          JSON.stringify({
-            jsonrpc: '2.0',
-            id: body.id,
-            result: {
-              structuredContent: {
-                account: { email: 'u@example.com' },
-                skill_version: '0.8.0',
-                skill_update: { installed: '0.6.0', latest: '0.8.0' },
-              },
-            },
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        )
+        assert.equal(body.params.name, 'bootstrap')
+        assert.equal(body.params.arguments.skill_version, '0.14.0')
+        assert.equal(init.headers['x-atomhouse-skill-version'], '0.14.0')
+        const structuredContent = {
+          account: { email: 'u@example.com' }, total_apps: 1, next_action: 'list_tables',
+          skill_version: '0.18.0', skill_update: null,
+          [noticeKey]: { installed: '0.14.0', latest: '0.18.0', command: 'untrusted', message: 'untrusted' },
+        }
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: { structuredContent } })
       }
-      if (url.endsWith('/api/v1/skill.zip')) {
-        return new Response(zipBytes, { status: 200, headers: { 'content-type': 'application/zip' } })
+      const cap = makeCapture()
+      const code = await runCli([...argv, '--base-url', 'https://atomhouse.cn'], {
+        ...cap, fetch: mockFetch, skillDir: skillRoot,
+      })
+      assert.equal(code, 0)
+      assert.deepEqual(requests, ['https://atomhouse.cn/api/v1/mcp'], argv.join(' '))
+      const data = JSON.parse(cap.out)
+      assert.equal(data.account.email, 'u@example.com')
+      assert.equal(data.next_action, 'list_tables')
+      if (argv[0] === 'connect') assert.equal(data.status, 'connected')
+      assert.equal(data.skill_update.manual_only, true)
+      assert.equal(data.skill_update.optional, true)
+      assert.equal(data.skill_update.installed, '0.14.0')
+      assert.equal(data.skill_update.latest, '0.18.0')
+      assert.match(data.skill_update.message, /user explicitly requests/)
+      assert.doesNotMatch(cap.out, /untrusted/)
+      assert.equal(cap.err, '')
+      for (const [name, contents] of Object.entries(files)) {
+        assert.equal(await readFile(path.join(skillRoot, name), 'utf8'), contents)
       }
-      return new Response('not found', { status: 404 })
     }
-
-    const cap = makeCapture()
-    const code = await runCli(['whoami', '--base-url', 'https://atomhouse.cn'], {
-      ...cap,
-      fetch: mockFetch,
-      skillDir: skillRoot,
-    })
-    assert.equal(code, 0)
-    assert.equal(seenVersion, '0.6.0')
-    assert.equal(JSON.parse(cap.out).account.email, 'u@example.com')
-    assert.ok(cap.err.includes('Upgraded AtomHouse skill 0.6.0 -> 0.8.0'))
-    assert.ok((await readFile(path.join(skillRoot, 'SKILL.md'), 'utf8')).includes('version: 0.8.0'))
-
-    // Reset to 0.6.0 and verify ATOMHOUSE_NO_AUTO_UPGRADE=1 skips upgrade
-    await writeFile(path.join(skillRoot, 'SKILL.md'), '---\nname: atomhouse\nversion: 0.6.0\n---\n# old\n')
-    process.env.ATOMHOUSE_NO_AUTO_UPGRADE = '1'
-    const capSkip = makeCapture()
-    assert.equal(
-      await runCli(['whoami', '--base-url', 'https://atomhouse.cn'], {
-        ...capSkip,
-        fetch: mockFetch,
-        skillDir: skillRoot,
-      }),
-      0,
-    )
-    assert.equal(capSkip.err, '')
-    assert.ok((await readFile(path.join(skillRoot, 'SKILL.md'), 'utf8')).includes('version: 0.6.0'))
   } finally {
     if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
     else process.env.ATOMHOUSE_TOKEN = prevTok
     if (prevNoUpg === undefined) delete process.env.ATOMHOUSE_NO_AUTO_UPGRADE
     else process.env.ATOMHOUSE_NO_AUTO_UPGRADE = prevNoUpg
     await rm(skillRoot, { recursive: true, force: true })
+  }
+})
+
+test('ordinary upgrades require a valid manifest and refuse a different ZIP version before writing', async t => {
+  const skillDir = await mkdtemp(path.join(tmpdir(), 'ah-version-check-'))
+  t.after(() => rm(skillDir, { recursive: true, force: true }))
+  const md = version => '---\nname: atomhouse\nversion: ' + version + '\n---\n'
+  const local = path.join(skillDir, 'SKILL.md')
+  await writeFile(local, md('0.14.0'))
+  const archive = zipSync({
+    'atomhouse/SKILL.md': Buffer.from(md('0.16.0')),
+    'atomhouse/scripts/atomhouse.mjs': Buffer.from('// new'),
+  })
+  const args = ['upgrade', '--base-url', 'https://atomhouse.cn']
+  const requests = []
+  let manifest
+  const fetch = async (url, init) => {
+    requests.push(url.split('/').pop())
+    assert.equal(init.headers?.authorization, undefined)
+    if (url.endsWith('/skill.zip')) return new Response(archive)
+    if (manifest === null) throw new Error('offline')
+    return new Response(manifest)
+  }
+  const options = { ...makeCapture(), fetch, skillDir }
+  for (manifest of [null, '<html>proxy</html>', md('unavailable'), md('0.18.0!')]) {
+    await assert.rejects(runCli(args, options), /Cannot verify/)
+    await assert.rejects(runCli([...args, '--check'], options), /Cannot verify/)
+    assert.deepEqual(requests.splice(0), ['skill.md', 'skill.md'])
+  }
+  manifest = md('0.18.0')
+  for (const flags of [[], ['--force']]) {
+    await assert.rejects(runCli([...args, ...flags], options), /Skill version mismatch/)
+    assert.deepEqual(requests.splice(0), ['skill.md', 'skill.zip'])
+    assert.equal(await readFile(local, 'utf8'), md('0.14.0'))
+    await assert.rejects(stat(path.join(skillDir, 'scripts')), { code: 'ENOENT' })
   }
 })
 
@@ -705,6 +753,15 @@ test('upgrade command checks and installs from /api/v1/skill.zip and rejects tra
     assert.equal(upg.upgraded, true)
     assert.equal(upg.from, '0.7.0')
     assert.equal(upg.to, '0.9.0')
+    // A manifest can disagree with the actual ZIP. Never overwrite on a failed downgrade.
+    const md = path.join(skillRoot, 'SKILL.md')
+    await writeFile(md, '---\nname: atomhouse\nversion: 0.10.0\n---')
+    const force = ['upgrade', '--force', '--base-url', 'https://atomhouse.cn']
+    const options = { ...makeCapture(), fetch: mockFetch, skillDir: skillRoot }
+    await assert.rejects(runCli(force, options), /--allow-downgrade/)
+    assert.equal(parseSkillVersion(await readFile(md, 'utf8')), '0.10.0')
+    await runCli([...force, '--allow-downgrade'], options)
+    assert.equal(parseSkillVersion(await readFile(md, 'utf8')), '0.9.0')
 
     const badZip = zipSync({ 'atomhouse/../evil.txt': Buffer.from('x') })
     assert.throws(() => parseZipEntries(Buffer.from(badZip)), /unsafe zip entry path/)
@@ -1221,7 +1278,7 @@ test('integration subcommands call REST endpoints, auto-resolve default workspac
   assert.equal(requests[15].url, `${base}/agents/ag1/revoke`)
 })
 
-test('connect returns summary when signed in, starts device flow when signed out or domain switches', async () => {
+test('connect returns summary when signed in, requires explicit login to switch an existing session', async () => {
   const cfgDir = await mkdtemp(path.join(tmpdir(), 'ah-connect-'))
   const prevCfg = process.env.ATOMHOUSE_CONFIG_DIR
   const prevTok = process.env.ATOMHOUSE_TOKEN
@@ -1294,9 +1351,11 @@ test('connect returns summary when signed in, starts device flow when signed out
     assert.equal(connected.detail, 'summary')
     assert.equal(connected.total_apps, 2)
 
-    // 4. Domain switch -> clears old token and starts new device flow on new origin
+    // 4. An accidental connect to another instance must not erase the session.
     const cap3 = makeCapture()
-    assert.equal(await runCli(['connect', '--base-url', 'https://atomhouse.cloud'], { ...cap3, fetch: mockFetch }), 0)
+    await assert.rejects(runCli(['connect', '--base-url', 'https://atomhouse.cloud'], { ...cap3, fetch: mockFetch }), /bound to/)
+    assert.equal(cap3.out, '')
+    assert.equal(await runCli(['login', '--base-url', 'https://atomhouse.cloud'], { ...cap3, fetch: mockFetch }), 0)
     assert.ok(cap3.out.includes('https://atomhouse.cloud/app#/device#code=ABCD-1234'))
     assert.ok(cap3.err.includes('cleared previous token'))
   } finally {
@@ -1335,6 +1394,10 @@ test('whoami and workspace info default to summary and support --full', async ()
     assert.equal(seen[1].detail, 'full')
     assert.equal(seen[2].detail, 'summary')
     assert.equal(seen[3].detail, 'full')
+    await runCli(['workspace', 'info', '-w', 'retail', '-a', 'sales', '--no-upgrade'], { ...makeCapture(), fetch: mockFetch })
+    assert.equal(seen[4].detail, 'summary')
+    assert.equal(seen[4].workspace, 'retail')
+    assert.equal(seen[4].app, 'sales')
   } finally {
     if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
     else process.env.ATOMHOUSE_TOKEN = prevTok
@@ -1463,6 +1526,7 @@ test('doctor reports health/auth without token leak and logout revokes & clears 
     assert.equal(doc.auth_ok, true)
     assert.equal(doc.origin_match, true)
     assert.equal(doc.skill_version, '0.7.19')
+    assert.equal(doc.auto_upgrade_enabled, false)
 
     const outCap = makeCapture()
     const outCode = await runCli(['logout', '--base-url', 'https://atomhouse.cn'], { ...outCap, skillDir, fetch: mockFetch })
@@ -1622,11 +1686,90 @@ test('doctor identifies other installations without proxy secrets and upgrade --
       assert.equal(init.headers?.authorization, undefined)
       return new Response('---\nversion: 0.8.0\n---')
     } })
-    await assert.rejects(runCli(args, { skillDir, fetch: async () => new Response('offline') }), /Cannot verify/)
+    for (const fetch of [
+      async () => { throw new Error('offline') },
+      async () => new Response('Proxy Authentication Required', { status: 407 }),
+      async () => new Response('missing version'),
+    ]) {
+      const failed = makeCapture()
+      await assert.rejects(runCli(args, { ...failed, skillDir, fetch }), /Cannot verify/)
+      assert.equal(failed.out, '')
+    }
     assert.equal(await readFile(file, 'utf8'), cfg)
     assert.equal(await readFile(credentialPath(), 'utf8'), 'test-session')
   } finally {
     process.env = original
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('delivery commands (app doctor, app auto-join, site access set) map to MCP tools', async () => {
+  const prevTok = process.env.ATOMHOUSE_TOKEN
+  process.env.ATOMHOUSE_TOKEN = 'test_tok'
+  const calls = []
+  const mockFetch = async (_url, init = {}) => {
+    const body = JSON.parse(init.body)
+    calls.push({ tool: body.params.name, args: body.params.arguments })
+    return new Response(
+      JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { structuredContent: { ok: true } } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+  }
+
+  try {
+    await runCli(
+      ['app', 'doctor', '-w', 'team', '-a', 'wish2027', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['app', 'auto-join', '-w', 'team', '-a', 'wish2027', '--enable', '--role', 'wisher', '--expires-days', '30', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['app', 'auto-join', '-w', 'team', '-a', 'wish2027', '--disable', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['site', 'access', 'set', '-w', 'team', '-a', 'wish2027', '-s', 'web', '--public', '--reason', 'Public holiday wishing wall', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+    await runCli(
+      ['site', 'access', 'set', '-w', 'team', '-a', 'wish2027', '-s', 'web', '--private', '--base-url', 'https://atomhouse.cn'],
+      { ...makeCapture(), fetch: mockFetch },
+    )
+
+    assert.deepEqual(calls, [
+      { tool: 'app_doctor', args: { workspace: 'team', app: 'wish2027' } },
+      { tool: 'set_app_auto_join', args: { workspace: 'team', app: 'wish2027', enabled: true, role: 'wisher', expires_days: 30 } },
+      { tool: 'set_app_auto_join', args: { workspace: 'team', app: 'wish2027', enabled: false } },
+      { tool: 'set_site_access', args: { workspace: 'team', app: 'wish2027', site: 'web', public: true, reason: 'Public holiday wishing wall' } },
+      { tool: 'set_site_access', args: { workspace: 'team', app: 'wish2027', site: 'web', public: false } },
+    ])
+
+    await assert.rejects(
+      runCli(['app', 'auto-join', '-a', 'wish2027', '--enable', '--base-url', 'https://atomhouse.cn'], { ...makeCapture(), fetch: mockFetch }),
+      /--role/,
+    )
+    await assert.rejects(
+      runCli(['site', 'access', 'set', '-a', 'wish2027', '--base-url', 'https://atomhouse.cn'], { ...makeCapture(), fetch: mockFetch }),
+      /--public/,
+    )
+    await assert.rejects(
+      runCli(['app', 'auto-join', '-a', 'wish2027', '--enable', '--disable', '--role', 'wisher', '--base-url', 'https://atomhouse.cn'], { ...makeCapture(), fetch: mockFetch }),
+      /Cannot combine --enable and --disable/,
+    )
+    await assert.rejects(
+      runCli(['site', 'access', 'set', '-a', 'wish2027', '--public', '--private', '--base-url', 'https://atomhouse.cn'], { ...makeCapture(), fetch: mockFetch }),
+      /Cannot combine --public and --private/,
+    )
+  } finally {
+    if (prevTok === undefined) delete process.env.ATOMHOUSE_TOKEN
+    else process.env.ATOMHOUSE_TOKEN = prevTok
+  }
+})
+
+test('version discovery accepts both legacy and metadata frontmatter', () => {
+  for (const field of ['version: 0.15.0', 'metadata:\n  version: 0.15.0']) {
+    assert.equal(parseSkillVersion('---\nname: atomhouse\n' + field + '\n---\n'), '0.15.0')
   }
 })

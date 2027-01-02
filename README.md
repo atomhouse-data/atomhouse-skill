@@ -85,7 +85,7 @@ With no `--target` or `--dir`, an interactive terminal asks which agent you are 
 0. Cancel
 ```
 
-Non-interactive installs and `--yes` default to `claude` for backward compatibility. Scripts should pass `--target` explicitly.
+Non-interactive installs and `--yes` use the detected agent and fall back to `claude`. Scripts should pass `--target` explicitly.
 
 The skill is bundled in this package:
 
@@ -105,8 +105,7 @@ After installing, authorize this machine once:
 npx atomhouse-skill login
 ```
 
-It prints a link and a short code, opens the platform's device approval, waits
-for you to approve it, and stores the token under
+Open the returned link and verify the public code. After approval run the printed claim command once. It stores the token under
 `~/.atomhouse_cfg/credentials/` with mode 600. The token is never printed.
 
 For the international service:
@@ -147,7 +146,11 @@ the runtime's home skills directory:
 | WorkBuddy | `npx atomhouse-skill add --target workbuddy` | `~/.workbuddy/skills/atomhouse` |
 | Other filesystem agents | `npx atomhouse-skill add --target generic --dir /path/to/skills` | your directory |
 
-`ANTIGRAVITY_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `DSH_HOME`, `CURSOR_HOME`, and `WORKBUDDY_HOME` override the respective home directory. `--project` installs into `./.agents/skills/atomhouse` for Antigravity and `./.claude/skills/atomhouse` for Claude Code.
+`ANTIGRAVITY_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `DSH_HOME`, `CURSOR_HOME`, and `WORKBUDDY_HOME` override the respective home directory. `--project` installs into `./.agents/skills/atomhouse` for Antigravity and Codex, `./.cursor/skills/atomhouse` for Cursor and `./.claude/skills/atomhouse` for Claude Code. Pass the same `--target` and scope to `list`, `doctor` and `upgrade --check`. Use `add --force` for in-place updates, including WorkBuddy SkillHub copies and shared symlinks.
+
+## Project defaults and previews
+
+Use `npx atomhouse-skill context init --account work -w retail -a sales -s portal` in a project directory after signing in. Defaults are optional, stored outside the repository and never include draft IDs. See [project defaults](skill/reference/cli.md#project-defaults) and [draft review and preview links](skill/reference/releases.md#hand-off-for-review). `--force` alone cannot downgrade. Intentional rollback requires `--force --allow-downgrade`.
 
 ## Verify
 
@@ -166,12 +169,11 @@ node "<skill-dir>/scripts/atomhouse.mjs" doctor
 node "<skill-dir>/scripts/atomhouse.mjs" upgrade --check
 ```
 
-The script reports the current directory, version, other installations and proxy environment flags. A signed-in `connect`, `whoami` or `workspace info` may install a server-provided update. Use `--no-upgrade` or `ATOMHOUSE_NO_AUTO_UPGRADE=1` to disable automatic installation. See [troubleshooting](skill/reference/troubleshooting.md).
+The script reports the current directory, version, other installations and proxy environment flags. `connect`, `whoami` and `workspace info` only report available updates. To update manually, check the version first, then run `node "<skill-dir>/scripts/atomhouse.mjs" upgrade` for the intended installation. See [troubleshooting](skill/reference/troubleshooting.md).
 
 ## Authentication
 
-In a terminal, login waits for browser approval. With captured output it returns
-immediately so an agent can send the link in chat, end the turn and run
+By default login returns immediately so an agent can send the link in chat, end the turn and run
 `npx atomhouse-skill claim "$USER_CODE"` after confirmation. Use `login --wait`
 only for a terminal workflow that streams output to the person approving.
 
@@ -216,7 +218,7 @@ npx atomhouse-skill token path --account me@example.com
 npx atomhouse-skill token clear --account me@example.com
 ```
 
-`ATOMHOUSE_TOKEN` still wins for one process. The token file is read by `doctor` and can be
+An explicit `--account` uses that profile only. Without it, `ATOMHOUSE_TOKEN` wins for the current process. The token file is read by `doctor` and can be
 read by the JS client with `readToken()`.
 
 ## What it is not
@@ -296,12 +298,17 @@ transport failures throw `McpError`; tool-level failures throw `McpToolError` un
 
 The version lives in `package.json` and in the frontmatter of `skill/SKILL.md`; both must
 match, because a server compares its own skill version with the one an agent reports.
+The CLI sends the selected installation's version in `X-AtomHouse-Skill-Version` on authenticated
+MCP and REST business requests and in `skill_version` on bootstrap. This optional header is
+self-reported compatibility information. Never use it for authentication or authorization.
 
 ```bash
-npm run release:check     # both versions agree, tests pass
+# In a paired checkout, run ../pdata/dev/sync-skill.sh first.
+npm run release:check     # versions, distribution, embedded ZIP when present, and tests
+npm run test:server       # isolated loopback test with a built AtomHouse server
 git commit -am "Release atomhouse-skill X.Y.Z"
 git tag vX.Y.Z && git push --tags
 ```
 
 Publishing a GitHub release runs `.github/workflows/publish-npm.yml`, which re-runs the
-tests and then `npm publish`.
+distribution checks and tests before `npm publish`. After deployment run `npm run release:verify` to compare npm, both official ZIPs and SkillHub with the local version. It exits nonzero for a mismatch or an unavailable source.

@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { homedir } from 'node:os'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readdir, realpath, readFile, writeFile } from 'node:fs/promises'
 
 /**
  * Where a skill goes, and which entry file an agent is expected to read.
@@ -32,7 +32,7 @@ export const TARGETS = {
   codex: {
     label: 'Codex',
     entry: 'SKILL.md',
-    root: () => path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'skills'),
+    root: ({ project }) => project ? path.resolve('.agents', 'skills') : path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'skills'),
   },
   dsh: {
     label: 'DeepSeek Harness',
@@ -42,7 +42,7 @@ export const TARGETS = {
   cursor: {
     label: 'Cursor',
     entry: 'SKILL.md',
-    root: () => path.join(process.env.CURSOR_HOME || path.join(homedir(), '.cursor'), 'skills'),
+    root: ({ project }) => project ? path.resolve('.cursor', 'skills') : path.join(process.env.CURSOR_HOME || path.join(homedir(), '.cursor'), 'skills'),
   },
   workbuddy: {
     label: 'WorkBuddy',
@@ -69,13 +69,41 @@ export function resolveTarget({ target = 'claude', project = false, dir } = {}) 
   if (target === 'generic' && !dir) {
     throw new Error('--target generic needs --dir /path/to/skills')
   }
-  if (target !== 'claude' && target !== 'antigravity' && project) {
-    throw new Error(
-      '--project is only meaningful for --target claude or --target antigravity; pass --dir instead',
-    )
+  if (project && dir) throw new Error('Choose either --project or --dir')
+  if (project && !['claude', 'antigravity', 'codex', 'cursor'].includes(target)) {
+    throw new Error('--project requires claude, antigravity, codex or cursor. Use --dir for other agents.')
   }
-  const root = spec.root({ project, dir: dir ? path.resolve(dir) : undefined })
-  return { target, label: spec.label, entry: spec.entry, root: path.resolve(root) }
+  const root = path.resolve(dir || spec.root({ project }))
+  const roots = [root]
+  // Reuse a shared installation only when the host supports this scope.
+  const shared = project ? target === 'cursor' : target === 'codex' || target === 'antigravity'
+  if (!dir && shared) {
+    roots.push(path.resolve(project ? process.cwd() : homedir(), '.agents', 'skills'))
+  }
+  return { target, label: spec.label, entry: spec.entry, root, roots }
+}
+
+export async function findInstallation(resolved) {
+  const matches = new Map()
+  for (const root of resolved.roots) {
+    const names = await readdir(root).catch(error => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    for (const name of names) {
+      if (name !== 'atomhouse' && !name.startsWith('atomhouse__')) continue
+      const dir = path.join(root, name)
+      const actual = await realpath(dir)
+      if (!matches.has(actual)) matches.set(actual, dir)
+    }
+  }
+  if (matches.size > 1) {
+    const paths = [...matches.values()]
+    const error = new Error('Multiple AtomHouse installations found. Select one with --dir or use its script directly: ' + paths.join(', '))
+    error.installations = paths
+    throw error
+  }
+  return matches.values().next().value || path.join(resolved.root, 'atomhouse')
 }
 
 /** Strip the Claude frontmatter so a generic AGENTS.md starts with real instructions. */

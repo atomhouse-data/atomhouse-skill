@@ -65,8 +65,8 @@ export async function saveToken(token, { account = 'default' } = {}) {
   return file
 }
 
-export async function readToken({ account = 'default', file } = {}) {
-  if (process.env.ATOMHOUSE_TOKEN) return process.env.ATOMHOUSE_TOKEN.trim()
+export async function readToken({ account, file } = {}) {
+  if (!account && !file && process.env.ATOMHOUSE_TOKEN) return process.env.ATOMHOUSE_TOKEN.trim()
   const target = file ? path.resolve(file) : credentialPath(account)
   try {
     return (await readFile(target, 'utf8')).trim()

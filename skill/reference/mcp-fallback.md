@@ -1,6 +1,6 @@
-# MCP Fallback (When Node 14+ Is Unavailable)
+# MCP fallback
 
-Use this document **only** if `node` is missing or older than Node 14. Otherwise, use `node <skill-dir>/scripts/atomhouse.mjs` as described in [SKILL.md](../SKILL.md).
+Use an existing authorized AtomHouse MCP connection if CLI execution is unavailable (no terminal, script access or Node 14+). Verify the selected account and deployment first. Use `tools/list` and inspect the target tool schema. Carry workspace, app, site and release explicitly. If draft targeting is unavailable, stop before writing. Never fall back to live. If neither tool is available, explain the missing connection. Shell examples below require terminal access.
 
 ## 1. Preferred: Native Remote MCP
 
@@ -81,7 +81,7 @@ curl -s -X POST https://atomhouse.cn/api/v1/mcp \
   -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 
-# Invoke a tool (example: bootstrap in default summary mode; pass detail:"full" to expand apps/tables)
+# Invoke a tool (discovery only: bootstrap summary. Prefer a scoped resource tool for a known app)
 curl -s -X POST https://atomhouse.cn/api/v1/mcp \
   -H "Authorization: Bearer $ATOMHOUSE_TOKEN" \
   -H 'content-type: application/json' \

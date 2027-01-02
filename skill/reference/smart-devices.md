@@ -2,7 +2,9 @@
 
 Use one existing workspace and app. No mobile app, Web site or OAuth domain is required. An app manager enables pairing. The person with the device needs an active account, workspace membership and an app role. Pairing uses the AtomHouse console. Agent authorization at /api/v1/auth/device is a separate flow.
 
-## Configure and run a demo
+## Manage devices
+
+The console and Node.js CLI work without Python. For real hardware, enable access below and follow the [firmware protocol](#firmware-protocol). Do not install demo dependencies during Skill setup or routine device management.
 
 Set `CLI="<skill-dir>/scripts/atomhouse.mjs"`. Open App settings → Connected platforms → Smart devices or use the management CLI on a trusted development machine.
 
@@ -11,7 +13,9 @@ node "$CLI" app iot get -w home -a lights
 node "$CLI" app iot enable -w home -a lights
 ```
 
-On a Raspberry Pi or other development machine with Python 3, use the installed Skill's scripts directory. Replace the origin and slugs with the real deployment. Use an HTTPS origin reachable by both phone and device.
+## Optional Python lamp demo
+
+If you have no hardware, [smart-device.py](../scripts/smart-device.py) acts as a lamp on a trusted computer or Raspberry Pi. It pairs with its own device key and prints state changes. Only this example needs Python 3 and the packages below. Run it from a separate working directory with the absolute CLI path set above. Replace the HTTPS origin, workspace and app with your own.
 
 ```sh
 python3 -m venv .venv

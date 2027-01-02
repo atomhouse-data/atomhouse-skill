@@ -11,8 +11,8 @@ Read this only when building an AI-powered feature or configuring the app's AI a
 - **App-level selection**:
   ```bash
   CLI="<skill-dir>/scripts/atomhouse.mjs"
-  node "$CLI" app ai get -a myapp
-  node "$CLI" app ai set -a myapp --provider team-model --model fast \
+  node "$CLI" app ai get -w WS -a myapp
+  node "$CLI" app ai set -w WS -a myapp --provider team-model --model fast \
     --builtin-tools data_query,data_schema,file_read --max-steps 8
   ```
   Inspect `app ai get` first. Replace the example names with an available connection and model. Omitted fields preserve existing values; `provider: ""` or `model: ""` falls back to workspace default; `builtin_tools: []` disables all built-in tools.

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { chmod, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'fs/promises'
+import { createHash } from 'crypto'
 import { existsSync, realpathSync } from 'fs'
 import * as http from 'http'
 import * as https from 'https'
@@ -14,31 +15,35 @@ const DEFAULT_BASE_URL = 'https://atomhouse.cn'
 export const HELP = `atomhouse — AtomHouse CLI
 
 Auth:
-  node scripts/atomhouse.mjs connect      [--full] [--base-url URL] [--account NAME] [--client NAME] [--no-upgrade]
-  node scripts/atomhouse.mjs login        [--base-url URL] [--account NAME] [--client NAME]
-  node scripts/atomhouse.mjs claim        <code> [--wait] [--base-url URL] [--account NAME]
-  node scripts/atomhouse.mjs whoami       [--full] [--no-upgrade] [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs connect      [--json] [--full] [--base-url URL] [--account NAME] [--client NAME]
+  node scripts/atomhouse.mjs login        [--json] [--base-url URL] [--account NAME] [--client NAME]
+  node scripts/atomhouse.mjs claim        <code> [--json] [--wait] [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs whoami       [--full] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs doctor       [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs logout       [--base-url URL] [--account NAME]
-  node scripts/atomhouse.mjs upgrade      [--check] [--force] [--base-url URL] [--account NAME]
+  node scripts/atomhouse.mjs upgrade      [--check] [--force [--allow-downgrade]] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs capabilities [--json] [--base-url URL] [--account NAME]
   node scripts/atomhouse.mjs token        <set|path|clear> [--account NAME]
 
 Resources:
+  context    init --account NAME -w WS -a APP [-s SITE] [--base-url URL] | show | clear
   workspace  info | query <sql> | test-account <borrow|return> | member <add|remove>
-  app        create <name> | platforms | iot <get|enable|disable|list|desired|unbind> | oauth <get|set|verify> | update | ai <get|set> | access <request|list|review> | role <list|set|assign|revoke|delete>
+  app        create <name> | platforms | iot <get|enable|disable|list|desired|unbind> | oauth <get|set|verify> | update | doctor | auto-join | ai <get|set> | access <request|list|review> | role <list|set|assign|revoke|delete>
   table      list | describe <t> | create <t> | drop <t> | read <t> | insert <t> | update <t> | delete <t> | model <list|create>
   sql        <query>
   object     list | get <key> | put <key> | acl <key> | delete <key>
-  site       status | publish | unpublish | upload <remote> | download <remote|--all> | origins <set|clear> | connection <list|set|delete> | domain <list|add|verify|delete>
-  fn         list | deploy <name> | test <name> | call <name> | task <start|status> | ai-tool <name> | trigger <list|create|delete>
-  release    list | create | review <release> | promote <release> | discard <release>
+  site       status | publish | unpublish | access set | upload <remote> | download <remote|--all> | origins <set|clear> | connection <list|set|delete> | domain <list|add|verify|delete>
+  fn         config | list | deploy <name> | test <name> | call <name> | task <start|status> | ai-tool <name> | trigger <list|create|delete>
+  release    current | preview [draft-id] | diff [draft-id] | list | create | review <release> | promote <release> | discard <release>
   showcase   list | get | share | delete | media <add|delete>
   blog       list | get | create | update | delete | media add
   integration presets | conn <...> | task <...> | preview | ai-mapping | agent <...>
 
 Run \`node scripts/atomhouse.mjs <resource> --help\` for resource-specific flags.
 Scope rules:
+  --no-context      Ignore local project defaults. Context is opt-in per directory.
+  --account NAME    Use only this stored account, ignoring ATOMHOUSE_TOKEN.
+  --preview         Require --release ID on a draft resource request. Unsupported commands fail locally.
   -w / --workspace  Select workspace explicitly. REST requires -w for multiple workspaces without a default.
   -a / --app        Required for all in-app resources (app update/ai/access/role, table, sql, object, site, fn, release, showcase share/delete/media, integration)
                     Omitted for auth commands, workspace *, app create, showcase list, showcase get --slug, and blog *
@@ -47,6 +52,11 @@ Common flags: -w/--workspace SLUG, -a/--app SLUG, -s/--site SLUG, --json JSON, -
 `
 
 export const RESOURCE_HELP = {
+  context: `context — Local defaults for the current directory
+  context init --account NAME -w WS -a APP [-s SITE] [--base-url URL] [--force]
+  context show
+  context clear
+  No credentials or release IDs are stored. Use --no-context for a one-off explicit target.`,
   workspace: `workspace — Workspace commands
   workspace info [-w WS] [--app APP] [--full]      Show account & workspace summary (--full expands apps/tables)
   workspace query <sql> [-w WS]                    Read-only SQL across all apps in workspace
@@ -64,6 +74,8 @@ export const RESOURCE_HELP = {
   app oauth set -a APP --json '{"enabled":true,"redirect_uris":["https://login.example.com/callback"]}'  Replace the full custom list, keep hosted settings
   app oauth verify -a APP --domain login.example.com
   app update -a <app> [--name N] [--description D] [--requests-open true|false]
+  app doctor -a <app> [-w WS]
+  app auto-join -a <app> <--enable --role ROLE | --disable> [--expires-days N] [-w WS]  (1-3650 days, 0 unlimited, omit to keep)
   app ai get -a <app> [--release ID]
   app ai set -a <app> [--release ID] [--provider P] [--model M] [--builtin-tools a,b] [--external-mcp true|false] [--max-steps N] [--json/--data-file]
   app access request -a <app> [--capability C] [--reason R]
@@ -97,6 +109,7 @@ export const RESOURCE_HELP = {
   site status -a <app> [-s SITE]
   site publish -a <app> [--slug S] [--title T] [--index-file index.html]
   site unpublish -a <app> [-s SITE]
+  site access set -a <app> [-s SITE] <--public | --private> [--reason TEXT]
   site upload <remote-path> -a <app> [-s SITE] <--file PATH | --content TEXT> [--encoding E] [--release R]
   site upload --dir <dir> -a <app> [-s SITE] [--encoding E] [--release R]
   site download <remote-path> -a <app> [-s SITE] [--release R] [--encoding utf8|base64] [--out PATH]
@@ -111,8 +124,9 @@ export const RESOURCE_HELP = {
   site domain verify <domain> -a <app> [-s SITE]
   site domain delete <domain> -a <app> [-s SITE]`,
   fn: `fn — JS functions, AI tools & triggers
+  fn config -a <app>  (configuration keys and types only, no values)
   fn list -a <app> [--release R]
-  fn deploy <name> -a <app> <--file JS | --source CODE> [--description D] [--method get|post|any] [--timeout-ms N] [--ai-tool|--no-ai-tool] [--release R]
+  fn deploy <name> -a <app> <--file JS | --source CODE> [--description D] [--method get|post|any] [--timeout-ms N] [--run-as caller|service] [--ai-tool|--no-ai-tool] [--release R]
   fn test <name> -a <app> [--release ID] [--file JS | --source CODE] [--method GET|POST] [--body '<json>'] [--query '<json>']
   fn call <name> -a <app> [--release ID] [--method GET|POST] [--body '<json>'] [--query '<json>']
   fn task start <name> -a <app> [--method GET|POST] [--body '<json>'] [--query '<json>']
@@ -122,6 +136,9 @@ export const RESOURCE_HELP = {
   fn trigger create <fn-name> -a <app> --kind <schedule|calendar|table_change> [--interval-secs N] [--at HH:MM] [--weekday N] [--month-day N] [--table T] [--events <insert|update|delete|any>]
   fn trigger delete <fn-name> <trigger-id> -a <app>`,
   release: `release — App release versions
+  release current -w WS -a APP
+  release preview [draft-id] -w WS -a APP [-s SITE]
+  release diff [draft-id] -w WS -a APP
   release list -a <app>
   release create -a <app> [--note NOTE] [--from-release ID]
   release review <release> -a <app>
@@ -176,6 +193,10 @@ export function configRoot() {
   return process.env.ATOMHOUSE_CONFIG_DIR || path.join(homedir(), '.atomhouse_cfg')
 }
 
+export function validateAccount(value) {
+  if (value === '__proto__' || !/^[a-zA-Z0-9_@][a-zA-Z0-9._@-]*$/.test(value)) throw new Error('Invalid account name. Use letters, digits, _, ., @ or - without leading dots or dashes.')
+}
+
 export function credentialPath(account = 'default') {
   const safe = String(account || 'default')
     .replace(/[^a-zA-Z0-9._@-]/g, '_')
@@ -212,25 +233,35 @@ function normalizeBaseUrl(url, allowInsecureHttp = false) {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error(`unsupported protocol "${parsed.protocol}" in --base-url`)
   }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error('Use a base URL without credentials, query or fragment')
   return raw
 }
 
-async function writeAccountBaseUrl(account, baseUrl, allowInsecureHttp = false) {
+async function writeAccountBaseUrl(account, baseUrl, allowInsecureHttp = false, pending, consumedCode) {
   const normalized = normalizeBaseUrl(baseUrl, allowInsecureHttp)
   const origin = new URL(normalized).origin
   const cfg = await readConfigMap()
   if (!cfg.accounts || typeof cfg.accounts !== 'object') cfg.accounts = {}
   cfg.accounts[account] = { ...(cfg.accounts[account] || {}), baseUrl: normalized, origin }
+  // Keep only short-lived public codes, so a new process cannot claim one into another profile.
+  const active = Array.isArray(cfg.pendingClaims) ? cfg.pendingClaims.filter(item =>
+    item?.expires > Date.now() && !(item.account === account && (item.code === pending?.code || item.code === consumedCode))) : []
+  if (pending) active.push({ ...pending, account, origin })
+  if (active.length) cfg.pendingClaims = active.slice(-32)
+  else delete cfg.pendingClaims
   await mkdir(configRoot(), { recursive: true, mode: 0o700 })
   await writeFile(configJsonPath(), JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 })
   await chmod(configJsonPath(), 0o600).catch(() => {})
 }
 
-async function resolveBaseUrl({ baseUrl, account = 'default', allowInsecureHttp = false }) {
+export async function resolveBaseUrl({ baseUrl, account: selected, allowInsecureHttp = false }) {
+  const account = selected || 'default'
   const cfg = await readConfigMap()
   const savedUrl = cfg.accounts?.[account]?.baseUrl
   const savedOrigin = cfg.accounts?.[account]?.origin || (savedUrl ? new URL(savedUrl).origin : undefined)
-  const chosen = baseUrl || process.env.ATOMHOUSE_BASE_URL || savedUrl || DEFAULT_BASE_URL
+  // An explicit profile must not inherit a different deployment from the host shell.
+  const envUrl = process.env.ATOMHOUSE_BASE_URL
+  const chosen = baseUrl || (selected ? savedUrl || envUrl : envUrl || savedUrl) || DEFAULT_BASE_URL
   const normalized = normalizeBaseUrl(chosen, allowInsecureHttp)
   return { baseUrl: normalized, targetOrigin: new URL(normalized).origin, savedOrigin }
 }
@@ -246,8 +277,8 @@ async function saveToken(token, { account = 'default' } = {}) {
   return file
 }
 
-async function readToken({ account = 'default' } = {}) {
-  if (process.env.ATOMHOUSE_TOKEN) return process.env.ATOMHOUSE_TOKEN.trim()
+async function readToken({ account, tokenFromEnv }) {
+  if (tokenFromEnv) return process.env.ATOMHOUSE_TOKEN.trim()
   try {
     return (await readFile(credentialPath(account), 'utf8')).trim()
   } catch {
@@ -311,10 +342,11 @@ function promptSecret(stdin, stderr, label) {
   })
 }
 
-function selfScriptArg() {
-  if (!process.argv[1]) return 'scripts/atomhouse.mjs'
-  const rel = path.relative(process.cwd(), process.argv[1])
-  return rel && !rel.startsWith('..') ? rel : process.argv[1]
+// Quote for the host shell (POSIX or PowerShell), including paths with spaces.
+export function shellArg(value) {
+  const text = String(value)
+  if (/^[a-zA-Z0-9_@./:-]+$/.test(text)) return text
+  return "'" + text.replace(/'/g, process.platform === 'win32' ? "''" : "'\\''") + "'"
 }
 
 async function sleep(ms) {
@@ -341,6 +373,9 @@ function parseCsv(v) {
 }
 
 function parseNumFlag(v, key) {
+  if (key === '--expires-days' && (!/^(0|[1-9]\d*)$/.test(v) || Number(v) > 3650)) {
+    throw new Error('--expires-days requires an integer from 1 to 3650, or 0 for unlimited')
+  }
   const n = Number(v)
   if (!Number.isFinite(n)) throw new Error(`invalid number for ${key}: "${v}"`)
   return n
@@ -360,7 +395,7 @@ export function parseFlags(argv) {
     '--icp': 'icpNote', '--confirm': 'confirm',
     '--prefix': 'prefix', '--content-type': 'contentType', '--content': 'content',
     '--encoding': 'encoding', '--out': 'outFile',
-    '--method': 'method', '--sql': 'sql', '--source': 'source', '--schema': 'schema',
+    '--method': 'method', '--run-as': 'runAs', '--sql': 'sql', '--source': 'source', '--schema': 'schema',
     '--user-id': 'userId', '--atom-id': 'atomId', '--email': 'email', '--role': 'role', '--label': 'label',
     '--url': 'url', '--auth-type': 'authType', '--auth-key': 'authKey', '--auth-secret': 'authSecret',
     '--auth-secret-env': 'authSecretEnv',
@@ -380,7 +415,7 @@ export function parseFlags(argv) {
   const numFlags = {
     '--limit': 'limit', '--offset': 'offset', '--timeout-ms': 'timeoutMs',
     '--max-steps': 'maxSteps', '--interval-secs': 'intervalSecs',
-    '--weekday': 'weekday', '--month-day': 'monthDay',
+    '--weekday': 'weekday', '--month-day': 'monthDay', '--expires-days': 'expiresDays',
   }
   const jsonFlags = {
     '--filters': 'filters', '--sort': 'sort', '--columns': 'columns',
@@ -399,20 +434,40 @@ export function parseFlags(argv) {
       return argv[++i]
     }
     if (a === '-h' || a === '--help') opts.help = true
-    else if (a === '--json' && positionals[0] === 'capabilities') opts.json = true
+    else if (a === '--json' && ['capabilities', 'connect', 'login', 'claim'].includes(positionals[0])) opts.json = true
+    else if (a === '--preview') opts.preview = true
     else if (a === '--wait') opts.wait = true
     else if (a === '--all') opts.all = true
     else if (a === '--check') opts.check = true
     else if (a === '--force') opts.force = true
+    else if (a === '--allow-downgrade') opts.allowDowngrade = true
+    else if (a === '--no-context') opts.noContext = true
     else if (a === '--full') opts.full = true
-    else if (a === '--no-upgrade') opts.noUpgrade = true
+    else if (a === '--no-upgrade') continue // Accepted for older callers. Updates are always manual.
     else if (a === '--count') opts.count = true
     else if (a === '--mine') opts.mine = true
     else if (a === '--allow-insecure-http') opts.allowInsecureHttp = true
-    else if (a === '--approve') opts.decision = 'approve'
-    else if (a === '--reject') opts.decision = 'reject'
-    else if (a === '--enable') opts.enabledFlag = true
-    else if (a === '--disable') opts.enabledFlag = false
+    else if (a === '--approve' || a === '--reject') {
+      const decision = a === '--approve' ? 'approved' : 'rejected'
+      if (opts.decision && opts.decision !== decision) throw new Error('Cannot combine --approve and --reject')
+      opts.decision = decision
+    }
+    else if (a === '--enable') {
+      if (opts.enabledFlag === false) throw new Error('Cannot combine --enable and --disable')
+      opts.enabledFlag = true
+    }
+    else if (a === '--disable') {
+      if (opts.enabledFlag === true) throw new Error('Cannot combine --enable and --disable')
+      opts.enabledFlag = false
+    }
+    else if (a === '--public') {
+      if (opts.publicFlag === false) throw new Error('Cannot combine --public and --private')
+      opts.publicFlag = true
+    }
+    else if (a === '--private') {
+      if (opts.publicFlag === true) throw new Error('Cannot combine --public and --private')
+      opts.publicFlag = false
+    }
     else if (a === '--ai-tool') opts.aiToolFlag = true
     else if (a === '--no-ai-tool') opts.aiToolFlag = false
     else if (a === '--webhook') opts.webhook = true
@@ -425,10 +480,11 @@ export function parseFlags(argv) {
     else if (valFlags[key]) {
       const field = valFlags[key]
       const value = take()
-      if (['workspace', 'app', 'site', 'release', 'fromRelease'].includes(field)) {
+      if (['workspace', 'app', 'site', 'release', 'fromRelease', 'account', 'baseUrl'].includes(field)) {
         if (!value.trim() || value.startsWith('-') || value !== value.trim()) throw new Error(`${key} needs a valid target`)
         if (opts[field] !== undefined && opts[field] !== value) throw new Error(`Conflicting ${field} targets`)
       }
+      if (field === 'account') validateAccount(value)
       opts[field] = value
     }
     else if (numFlags[key]) opts[numFlags[key]] = parseNumFlag(take(), key)
@@ -572,6 +628,18 @@ async function doHttp(fetchImpl, url, init = {}, timeoutMs = 60_000) {
   }
 }
 
+// Machine-readable errors take precedence over free text. A version block never starts login.
+function apiError(payload, status, message) {
+  const data = payload?.error?.data ?? payload?.error ?? payload
+  const code = data?.code ?? payload?.error?.code ?? payload?.code
+  if (code === 'SKILL_UPGRADE_REQUIRED') {
+    const minimum = (data?.details ?? data)?.minimum
+    const needed = isSkillVersion(minimum) ? `skill ${minimum} or later` : 'a newer skill'
+    message = `SKILL_UPGRADE_REQUIRED: This operation requires ${needed}. Ask the user before upgrading.`
+  }
+  return Object.assign(new Error(message), { status, code, body: payload })
+}
+
 async function fetchJson(fetchImpl, url, init = {}) {
   const res = await doHttp(fetchImpl, url, init, 60_000)
   const text = await res.text()
@@ -585,62 +653,65 @@ async function fetchJson(fetchImpl, url, init = {}) {
   }
   if (!res.ok) {
     const msg = parsed?.error?.message || parsed?.message || parsed?.error || text || `HTTP ${res.status}`
-    const err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg))
-    err.status = res.status
-    err.body = parsed
-    throw err
+    throw apiError(parsed, res.status, typeof msg === 'string' ? msg : JSON.stringify(msg))
   }
   return parsed
 }
 
-async function mcpRequest(fetchImpl, baseUrl, token, method, params = {}) {
-  const res = await doHttp(
-    fetchImpl,
-    `${baseUrl}/api/v1/mcp`,
-    {
+// One per CLI invocation. Only business requests carry the selected installation's version.
+async function createApi(fetchImpl, baseUrl, token, skillDir) {
+  const version = await readInstalledVersion(skillDir)
+  const skillVersion = isSkillVersion(version) ? version : ''
+  const headers = {
+    authorization: `Bearer ${token}`,
+    ...(skillVersion ? { 'x-atomhouse-skill-version': skillVersion } : {}),
+  }
+  return {
+    baseUrl, skillVersion,
+    json: (path, init = {}) => fetchJson(fetchImpl, baseUrl + '/api/v1' + path, {
+      ...init, headers: { ...headers, ...init.headers },
+    }),
+    mcp: (method, params) => doHttp(fetchImpl, baseUrl + '/api/v1/mcp', {
       method: 'POST',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-      },
+      headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    },
-    60_000,
-  )
+    }),
+  }
+}
+
+async function mcpRequest(api, method, params = {}) {
+  const res = await api.mcp(method, params)
   const raw = await res.text()
   const ct = (res.headers.get('content-type') || '').toLowerCase()
-  let payload = null
+  let body = raw
   if (ct.includes('text/event-stream')) {
     const dataLines = raw
       .split(/\r?\n/)
       .filter((l) => l.startsWith('data:'))
       .map((l) => l.slice(5).trim())
       .filter((l) => l && l !== '[DONE]')
-    if (dataLines.length > 0) payload = JSON.parse(dataLines[dataLines.length - 1])
-  } else if (raw.trim()) {
-    payload = JSON.parse(raw)
+    body = dataLines[dataLines.length - 1]
   }
-  if (!res.ok) {
-    const msg = payload?.error?.message || raw || `HTTP ${res.status}`
-    throw new Error(`MCP error (${res.status}): ${msg}`)
+  let payload
+  try {
+    payload = JSON.parse(body)
+  } catch {
+    if (res.ok) throw new Error('Invalid MCP response. Check the instance URL and proxy.')
   }
-  if (payload?.error) {
-    throw new Error(`MCP error: ${payload.error.message || JSON.stringify(payload.error)}`)
+  if (!res.ok || payload?.error || payload?.code === 'SKILL_UPGRADE_REQUIRED') {
+    const msg = payload?.error?.message || payload?.message || `HTTP ${res.status}`
+    throw apiError(payload, res.status, `MCP error (${res.status}): ${msg}`)
   }
-  return payload?.result
+  if (payload?.result == null) throw new Error('Missing MCP result. Check the instance URL and proxy.')
+  return payload.result
 }
 
-async function mcpCall(fetchImpl, baseUrl, token, name, args = {}) {
-  const result = await mcpRequest(fetchImpl, baseUrl, token, 'tools/call', { name, arguments: args })
-  if (result?.isError) {
-    throw new Error(formatToolOutput(result))
+async function mcpCall(api, name, args = {}) {
+  const result = await mcpRequest(api, 'tools/call', { name, arguments: args })
+  if (result.isError || (name === 'bootstrap' && result.structuredContent?.code === 'SKILL_UPGRADE_REQUIRED')) {
+    throw apiError(result.structuredContent, 200, formatToolOutput(result))
   }
   return result
-}
-
-async function mcpToolsList(fetchImpl, baseUrl, token) {
-  return mcpRequest(fetchImpl, baseUrl, token, 'tools/list', {})
 }
 
 function formatToolOutput(result) {
@@ -661,8 +732,13 @@ function validateReleaseTarget([cmd, sub, action], opts) {
   if (opts.fromRelease !== undefined && !(cmd === 'release' && sub === 'create')) {
     throw new Error('--from-release is only supported by release create')
   }
+  if (opts.preview && !opts.release) throw new Error('--preview requires --release ID. No request sent.')
   if (opts.release === undefined) return
   if (typeof opts.release !== 'string' || !opts.release.trim()) throw new Error('Invalid release ID')
+  if (cmd === 'release' && ['preview', 'current', 'diff'].includes(sub)) {
+    if (action && opts.release !== action) throw new Error('Conflicting draft IDs')
+    return
+  }
   if (cmd === 'site' && sub === 'download' && opts.all) {
     throw new Error('The site manifest is live only. Download individual draft paths with --release ID.')
   }
@@ -681,7 +757,7 @@ function withScope(baseArgs, opts) {
   return out
 }
 
-async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion } = {}) {
+async function resolveMcpCommand(positionals, opts, stdinStream) {
   const cmd = positionals[0]
   const sub = positionals[1]
   const sub2 = positionals[2]
@@ -697,26 +773,11 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
   }
   const merge = (obj) => withScope({ ...(Array.isArray(extra) ? {} : extra), ...obj, ...(opts.release ? { release: opts.release } : {}) }, opts)
 
-  if (cmd === 'whoami') {
-    return {
-      tool: 'bootstrap',
-      args: merge({
-        detail: opts.full ? 'full' : 'summary',
-        ...(skillVersion ? { skill_version: skillVersion } : {}),
-      }),
-    }
+  if (cmd === 'whoami' || (cmd === 'workspace' && sub === 'info')) {
+    return { tool: 'bootstrap', args: merge({}) }
   }
 
   if (cmd === 'workspace') {
-    if (sub === 'info') {
-      return {
-        tool: 'bootstrap',
-        args: merge({
-          detail: opts.full ? 'full' : 'summary',
-          ...(skillVersion ? { skill_version: skillVersion } : {}),
-        }),
-      }
-    }
     if (sub === 'query') {
       return { tool: 'query_workspace', args: merge({ sql: requireVal(sub2 || opts.sql || extra.sql, '<sql>') }) }
     }
@@ -779,6 +840,34 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
         }),
       }
     }
+    if (sub === 'doctor') {
+      const app = requireVal(opts.app || extra.app, '-a/--app')
+      return { tool: 'app_doctor', args: merge({ app }) }
+    }
+    if (sub === 'auto-join') {
+      const app = requireVal(opts.app || extra.app, '-a/--app')
+      const enabled = opts.enabledFlag ?? extra.enabled
+      if (typeof enabled !== 'boolean') {
+        throw new Error('usage: app auto-join -a <app> <--enable --role ROLE | --disable> [--expires-days N]')
+      }
+      const days = opts.expiresDays !== undefined ? opts.expiresDays : extra.expires_days
+      if (days !== undefined && (!Number.isInteger(days) || days < 0 || days > 3650)) {
+        throw new Error('expires_days must be an integer from 0 to 3650')
+      }
+      const role = opts.role ?? extra.role
+      if (enabled && !role) {
+        throw new Error('app auto-join --enable requires --role <role>')
+      }
+      return {
+        tool: 'set_app_auto_join',
+        args: merge({
+          app,
+          enabled,
+          ...(role !== undefined ? { role } : {}),
+          ...(opts.expiresDays !== undefined ? { expires_days: opts.expiresDays } : {}),
+        }),
+      }
+    }
     if (sub === 'ai') {
       const app = requireVal(opts.app || extra.app, '--app')
       if (sub2 === 'get') return { tool: 'get_app_ai_config', args: merge({ app }) }
@@ -814,6 +903,9 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
       if (sub2 === 'review') {
         const requestId = requireVal(positionals[3] || extra.request_id, '<request-id>')
         const decision = requireVal(opts.decision || extra.decision, '--approve or --reject')
+        if (!['approved', 'rejected'].includes(decision) || (extra.decision !== undefined && extra.decision !== decision)) {
+          throw new Error('Expected one decision: approved or rejected')
+        }
         return {
           tool: 'review_access_request',
           args: merge({ app, request_id: requestId, decision, ...(opts.note ? { note: opts.note } : {}) }),
@@ -1023,6 +1115,23 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
       }
     }
     if (sub === 'unpublish') return { tool: 'unpublish_site', args: merge({ app }) }
+    if (sub === 'access') {
+      if (sub2 === 'set') {
+        const isPublic = opts.publicFlag ?? extra.public
+        if (typeof isPublic !== 'boolean') {
+          throw new Error('usage: site access set -a <app> [-s SITE] <--public | --private> [--reason TEXT]')
+        }
+        return {
+          tool: 'set_site_access',
+          args: merge({
+            app,
+            public: isPublic,
+            ...(opts.reason !== undefined ? { reason: opts.reason } : {}),
+          }),
+        }
+      }
+      throw new Error('usage: site access set -a <app> [-s SITE] <--public | --private> [--reason TEXT]')
+    }
     if (sub === 'upload') {
       const remotePath = requireVal(sub2 || extra.path, '<remote-path>')
       const contentArgs = await readUploadContent(opts, extra, 'site upload')
@@ -1123,8 +1232,14 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
       throw new Error('usage: fn task <start <name> -a <app> | status <task-id> [-w WS]>')
     }
     const app = requireVal(opts.app || extra.app, '--app')
+    if (sub === 'config') return { tool: 'list_app_config_keys', args: merge({ app }) }
     if (sub === 'list') return { tool: 'list_functions', args: merge({ app }) }
     if (sub === 'deploy') {
+      const runAs = opts.runAs ?? extra.run_as
+      if (runAs !== undefined && !['caller', 'service'].includes(runAs)) {
+        throw new Error('--run-as must be caller or service')
+      }
+      if (extra.run_as !== undefined && extra.run_as !== runAs) throw new Error('Conflicting run_as values')
       const name = requireVal(sub2 || extra.name, '<name>')
       const source = opts.file ? await readFile(path.resolve(opts.file), 'utf8') : (opts.source ?? requireVal(extra.source, '--file <js-file> or --source'))
       return {
@@ -1136,6 +1251,7 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
           ...(opts.description !== undefined ? { description: opts.description } : {}),
           ...(opts.method ? { method: String(opts.method).toLowerCase() } : {}),
           ...(opts.timeoutMs !== undefined ? { timeout_ms: opts.timeoutMs } : {}),
+          ...(runAs !== undefined ? { run_as: runAs } : {}),
           ...(opts.aiToolFlag !== undefined ? { ai_tool: opts.aiToolFlag } : {}),
         }),
       }
@@ -1209,7 +1325,7 @@ async function resolveMcpCommand(positionals, opts, stdinStream, { skillVersion 
       }
       throw new Error('usage: fn trigger <list|create|delete> --app <app>')
     }
-    throw new Error('usage: fn <list|deploy|test|call|ai-tool|trigger> --app <app>')
+    throw new Error('usage: fn <config|list|deploy|test|call|ai-tool|trigger> --app <app>')
   }
 
   if (cmd === 'release') {
@@ -1429,19 +1545,15 @@ export function parseSkillVersion(markdown) {
   return ''
 }
 
+function isSkillVersion(value) {
+  return typeof value === 'string' && value.length <= 128 && /^v?\d+(?:\.\d+)*(?:[-+][a-zA-Z0-9.+-]+)?$/.test(value)
+}
+
 export function versionIsNewer(latest, installed) {
-  const parse = (v) => {
-    const clean = String(v || '').trim().replace(/^v/, '')
-    if (!clean) return null
-    const parts = clean.split('.').map((p) => {
-      const m = p.match(/^(\d+)/)
-      return m ? Number(m[1]) : NaN
-    })
-    return parts.some(Number.isNaN) ? null : parts
-  }
-  const a = parse(latest)
-  const b = parse(installed)
-  if (!a || !b) return false
+  if (!isSkillVersion(latest) || !isSkillVersion(installed)) return false
+  const parts = v => v.replace(/^v/, '').split(/[-+]/, 1)[0].split('.').map(Number)
+  const a = parts(latest)
+  const b = parts(installed)
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     const x = a[i] ?? 0
     const y = b[i] ?? 0
@@ -1467,6 +1579,7 @@ async function otherSkillCopies(active) {
   ]) roots.add(path.join(process.env[variable] || path.join(homedir(), dir), 'skills'))
   for (const root of [homedir(), process.cwd()]) roots.add(path.join(root, '.agents', 'skills'))
   roots.add(path.resolve('.claude', 'skills'))
+  roots.add(path.resolve('.cursor', 'skills'))
   const seen = new Set([existsSync(active) ? realpathSync(active) : active])
   const copies = []
   for (const root of roots) {
@@ -1577,11 +1690,10 @@ async function syncHostMetaVersions(resolvedBase, version) {
   return synced
 }
 
-async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false }) {
+async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, expectedVersion, force = false, allowDowngrade = false }) {
   if (!force && isDevSourceCheckout(targetDir)) {
     return { ok: true, upgraded: false, skipped: 'dev_checkout' }
   }
-  const from = await readInstalledVersion(targetDir)
   const res = await doHttp(fetchImpl, `${baseUrl}/api/v1/skill.zip`, { method: 'GET' }, 60_000)
   if (!res.ok) throw new Error(`failed to download ${baseUrl}/api/v1/skill.zip (HTTP ${res.status})`)
   const zipBuf = res.arrayBuffer ? Buffer.from(await res.arrayBuffer()) : Buffer.from(await res.text(), 'binary')
@@ -1589,16 +1701,32 @@ async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false 
     throw new Error('the downloaded skill archive is empty or too large')
   }
   const entries = parseZipEntries(zipBuf)
+  return installSkillEntries({ entries, targetDir, expectedVersion, force, allowDowngrade })
+}
+
+// npm installs and in-place updates must preserve the same host metadata and directory links.
+export async function installSkillEntries({ entries, targetDir, expectedVersion, force = false, allowDowngrade = false }) {
+  // Compare the actual bytes about to be installed, even if the server manifest was newer.
+  const from = await readInstalledVersion(targetDir)
   const byPath = new Map(entries.map((e) => [e.relPath, e.data]))
+  if (byPath.size !== entries.length) throw new Error('duplicate entry in skill archive')
   if (!byPath.has('SKILL.md') || !byPath.has('scripts/atomhouse.mjs')) {
     throw new Error('skill archive is missing SKILL.md or scripts/atomhouse.mjs')
   }
   const to = parseSkillVersion(byPath.get('SKILL.md').toString('utf8'))
   if (!to) throw new Error('Downloaded skill has no version')
+  if (!isSkillVersion(to)) throw new Error('Invalid downloaded version')
+  if (expectedVersion && to !== expectedVersion) {
+    throw new Error(`Skill version mismatch: server reported ${expectedVersion}, archive contains ${to}. No files changed.`)
+  }
+  if (from && versionIsNewer(from, to) && !(force && allowDowngrade)) {
+    throw new Error(`Refusing downgrade ${from} -> ${to}. Use --force --allow-downgrade only for an intentional rollback.`)
+  }
   if (!force && from && !versionIsNewer(to, from)) {
     throw new Error(`Downloaded skill ${to} is not newer than ${from}. Check the server archive.`)
   }
-  const resolvedBase = path.resolve(targetDir)
+  await mkdir(targetDir, { recursive: true })
+  const resolvedBase = realpathSync(targetDir)
   const stageDir = path.join(resolvedBase, `.upgrade-stage-${process.pid}`)
   const removed = []
   try {
@@ -1607,6 +1735,9 @@ async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false 
     await mkdir(stageDir, { recursive: true })
     for (const { relPath, data } of entries) {
       const dest = path.resolve(resolvedBase, relPath)
+      for (let dir = path.dirname(dest); dir.startsWith(resolvedBase + path.sep); dir = path.dirname(dir)) {
+        if (existsSync(dir) && realpathSync(dir) !== dir) throw new Error(`unsafe nested symlink: ${relPath}`)
+      }
       if (!dest.startsWith(resolvedBase + path.sep)) {
         throw new Error(`unsafe zip entry path: ${relPath}`)
       }
@@ -1626,7 +1757,9 @@ async function applySkillUpgrade({ fetchImpl, baseUrl, targetDir, force = false 
     }
     // 3. Remove obsolete docs under reference/ while keeping host metadata (_meta.json, dotfiles, etc.).
     const refDir = path.join(resolvedBase, 'reference')
-    const refEntries = await readdir(refDir, { withFileTypes: true }).catch(() => [])
+    const refEntries = existsSync(refDir) && realpathSync(refDir) === refDir
+      ? await readdir(refDir, { withFileTypes: true }).catch(() => [])
+      : []
     for (const entry of refEntries) {
       if (!entry.isFile() || entry.name.startsWith('.') || entry.name.startsWith('_')) continue
       const rel = `reference/${entry.name}`
@@ -1724,7 +1857,7 @@ export function detectAgentClientName({
 
   const normPath = String(scriptPath || '').replace(/\\/g, '/').toLowerCase()
   if (normPath.includes('/.workbuddy/') || normPath.includes('/.codebuddy/')) return 'WorkBuddy'
-  if (normPath.includes('/.gemini/antigravity/')) return 'Antigravity'
+  if (normPath.includes('/.gemini/antigravity/') || normPath.includes('/.gemini/config/skills/')) return 'Antigravity'
   if (normPath.includes('/.claude/')) return 'Claude Code'
   if (normPath.includes('/.codex/')) return 'Codex'
   if (normPath.includes('/.cursor/')) return 'Cursor'
@@ -1739,19 +1872,28 @@ export function detectAgentClientName({
   return 'AtomHouse CLI'
 }
 
-async function startDeviceLogin({ fetchImpl, baseUrl, targetOrigin, savedOrigin, account, clientName, allowInsecureHttp, out, err }) {
+async function startDeviceLogin({ json, command, fetchImpl, baseUrl, targetOrigin, savedOrigin, account, clientName, allowInsecureHttp, out, err }) {
   const start = await fetchJson(fetchImpl, `${baseUrl}/api/v1/auth/device`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ client_name: detectAgentClientName({ explicitClient: clientName }) }),
   })
+  const url = start.verification_uri_complete || start.verification_uri
+  if (!url || !start.user_code || String(start.user_code).startsWith('atomhouse_dev_')) throw new Error('missing approval link or public user code')
   if (savedOrigin && savedOrigin !== targetOrigin) {
     await removeToken({ account })
     err(`Switched account "${account}" from ${savedOrigin} to ${targetOrigin} (cleared previous token).`)
   }
-  await writeAccountBaseUrl(account, baseUrl, allowInsecureHttp)
-  const url = start.verification_uri_complete || start.verification_uri
-  if (!url || !start.user_code) throw new Error('missing approval link or user code')
+  await writeAccountBaseUrl(account, baseUrl, allowInsecureHttp, {
+    code: String(start.user_code).toUpperCase(), expires: Date.now() + (Number(start.expires_in) || 600) * 1000,
+  })
+  const next = command('claim', start.user_code)
+  if (json) {
+    out(JSON.stringify({ status: 'authorization_required', base_url: baseUrl, account, profile: account, authenticated: false,
+      verification_uri_complete: url, user_code: start.user_code,
+      next_action: 'claim', after_user_confirmation: next + ' --json' }, null, 2))
+    return 0
+  }
   const english = /(^|\.)atomhouse\.cloud$/i.test(new URL(baseUrl).hostname)
   const message = english
     ? `[Open AtomHouse authorization](${url})\n\nCheck code ${start.user_code} (valid for ~10 minutes), click Approve, then reply “Approved” here.`
@@ -1759,13 +1901,16 @@ async function startDeviceLogin({ fetchImpl, baseUrl, targetOrigin, savedOrigin,
   out(message)
   out('')
   out('Agent: send the message above as your visible final chat reply NOW. End this turn. Do not poll or start another login.')
-  out(`Only after the user replies, run: node "${selfScriptArg()}" claim ${start.user_code}${account !== 'default' ? ' --account ' + account : ''}`)
+  out(`Only after the user replies, run: ${next}`)
   return 0
 }
 
 function isAuthError(error) {
-  const msg = String(error?.message || '')
-  return /\(401\)|\b401\b|unauthorized|invalid token|expired session|session expired/i.test(msg)
+  if (error.code === 'SKILL_UPGRADE_REQUIRED') return false
+  if (error.status !== 200) return error.status === 401
+  if (error.code != null) return [-32001, 'unauthenticated', 'UNAUTHENTICATED'].includes(error.code)
+  // Legacy JSON-RPC errors sometimes omit the code.
+  return /^(?:MCP error \(200\): )?(?:401\b|unauthorized\b|invalid token\b|expired session\b|session expired\b)/i.test(error.message)
 }
 
 function decodeStructuredBytes(result) {
@@ -1775,12 +1920,9 @@ function decodeStructuredBytes(result) {
     : Buffer.from(sc?.content ?? formatToolOutput(result), 'utf8')
 }
 
-async function resolveWorkspaceForRest(fetchImpl, baseUrl, token, explicitWs) {
+async function resolveWorkspaceForRest(api, explicitWs) {
   if (explicitWs && String(explicitWs).trim()) return String(explicitWs).trim()
-  const list = await fetchJson(fetchImpl, `${baseUrl}/api/v1/workspaces`, {
-    method: 'GET',
-    headers: { authorization: `Bearer ${token}` },
-  })
+  const list = await api.json('/workspaces')
   if (Array.isArray(list) && list.length > 0) {
     const def = list.length === 1 ? list[0] : list.find(w => w?.is_default)
     if (def?.slug) return def.slug
@@ -1822,24 +1964,20 @@ async function readSampleRowsArg(opts, extra) {
   return undefined
 }
 
-async function runIntegrationCommand(positionals, opts, stdin, { fetchImpl, baseUrl, token, out, err }) {
+async function runIntegrationCommand(positionals, opts, stdin, { api, out, err }) {
   const sub = positionals[1]
   if (!sub) {
     out(RESOURCE_HELP.integration)
     return 0
   }
   const app = requireVal(opts.app, '--app')
-  const ws = await resolveWorkspaceForRest(fetchImpl, baseUrl, token, opts.workspace)
+  const ws = await resolveWorkspaceForRest(api, opts.workspace)
   const extra = await readExtraJson(opts, stdin)
-  const basePath = `${baseUrl}/api/v1/workspaces/${encodeURIComponent(ws)}/apps/${encodeURIComponent(app)}/integrations`
+  const basePath = `/workspaces/${encodeURIComponent(ws)}/apps/${encodeURIComponent(app)}/integrations`
   const apiReq = (method, rel, body) =>
-    fetchJson(fetchImpl, `${basePath}${rel}`, {
+    api.json(basePath + rel, {
       method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
     })
 
   if (opts.secrets !== undefined && !opts.secretsFile) {
@@ -2120,6 +2258,163 @@ async function runIntegrationCommand(positionals, opts, stdin, { fetchImpl, base
   throw new Error(`unknown integration subcommand "${sub}". Run \`integration --help\` for usage.`)
 }
 
+// Local and opt-in. A checked-out repository must never redirect credentials or silently select a draft.
+function contextPath() {
+  const key = createHash('sha256').update(realpathSync(process.cwd())).digest('hex')
+  return path.join(configRoot(), 'projects', key + '.json')
+}
+
+async function readContext() {
+  let raw
+  try { raw = await readFile(contextPath(), 'utf8') } catch (e) {
+    if (e.code === 'ENOENT') return null
+    throw e
+  }
+  const ctx = JSON.parse(raw)
+  if (!ctx || !['profile', 'base_url', 'workspace', 'app'].every(k => typeof ctx[k] === 'string' && ctx[k].trim()) ||
+      Object.keys(ctx).some(k => !['profile', 'base_url', 'workspace', 'app', 'site'].includes(k)) ||
+      (ctx.site !== undefined && (typeof ctx.site !== 'string' || !ctx.site.trim()))) {
+    throw new Error('Invalid local context. Reinitialize with context init --force.')
+  }
+  validateAccount(ctx.profile)
+  normalizeBaseUrl(ctx.base_url, true)
+  return ctx
+}
+
+async function contextCommand(positionals, opts) {
+  const action = positionals[1] || 'show'
+  if (positionals.length > 2 || opts.dataFile || opts.jsonFlag !== undefined) throw new Error('Use context init, show or clear with explicit flags')
+  if (action === 'show') {
+    const ctx = await readContext()
+    return { configured: Boolean(ctx), ...ctx }
+  }
+  const file = contextPath()
+  if (action === 'clear') {
+    await unlink(file).catch(e => { if (e.code !== 'ENOENT') throw e })
+    return { configured: false }
+  }
+  if (action !== 'init') throw new Error('Use context init, show or clear')
+  const profile = requireVal(opts.account, '--account')
+  const { baseUrl, savedOrigin, targetOrigin } = await resolveBaseUrl(opts)
+  if (savedOrigin && savedOrigin !== targetOrigin) throw new Error('Context deployment conflicts with the stored profile')
+  if (!opts.baseUrl && !savedOrigin) throw new Error('Specify --base-url for a profile without a saved deployment')
+  const ctx = { profile, base_url: baseUrl, workspace: requireVal(opts.workspace, '-w'),
+    app: requireVal(opts.app, '-a'), ...(opts.site ? { site: opts.site } : {}) }
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+  const data = JSON.stringify(ctx, null, 2) + '\n'
+  if (opts.force) {
+    const tmp = file + '.' + process.pid + '.tmp'
+    await writeFile(tmp, data, { flag: 'wx', mode: 0o600 })
+    try { await rename(tmp, file) } finally { await unlink(tmp).catch(() => {}) }
+  } else {
+    try { await writeFile(file, data, { flag: 'wx', mode: 0o600 }) } catch (e) {
+      if (e.code !== 'EEXIST') throw e
+      throw new Error('Context already configured. Check context show before replacing with context init --force.')
+    }
+  }
+  return { configured: true, ...ctx }
+}
+
+async function applyContext([cmd, sub], opts) {
+  if (opts.noContext || !['doctor', 'whoami', 'connect', 'capabilities', 'workspace', 'app', 'table',
+      'sql', 'site', 'fn', 'release', 'object', 'integration', 'integrations'].includes(cmd)) return
+  const ctx = await readContext()
+  if (!ctx) return
+  if ((opts.account && opts.account !== ctx.profile) ||
+      (opts.baseUrl && normalizeBaseUrl(opts.baseUrl, opts.allowInsecureHttp) !== ctx.base_url)) {
+    throw new Error('Profile or instance conflicts with project context. Check context show or pass --no-context with explicit targets.')
+  }
+  opts.account = ctx.profile
+  opts.baseUrl = ctx.base_url
+  if (['doctor', 'whoami', 'connect', 'capabilities'].includes(cmd)) return
+  // Changing a parent never carries a child identifier over to the other project.
+  if (opts.workspace && opts.workspace !== ctx.workspace) return
+  opts.workspace = ctx.workspace
+  if (cmd === 'workspace' || (cmd === 'app' && sub === 'create')) return
+  if (opts.app && opts.app !== ctx.app) return
+  opts.app = ctx.app
+  if (!opts.site && ctx.site && ((cmd === 'site' && sub !== 'publish') || (cmd === 'release' && sub === 'preview'))) {
+    opts.site = ctx.site
+  }
+}
+
+// These shortcuts only inspect drafts. Mutating operations still require an explicit release ID.
+async function inspectDraft(positionals, opts, api) {
+  const { baseUrl } = api
+  const [, action, expectedId = opts.release] = positionals
+  if (positionals.length > 3 || opts.jsonFlag !== undefined || opts.dataFile) throw new Error('Use explicit workspace, app and draft ID flags')
+  const scope = { workspace: requireVal(opts.workspace, '-w'), app: requireVal(opts.app, '-a') }
+  const call = async (tool, args) => {
+    const result = await mcpCall(api, tool, { ...scope, ...args })
+    if (!result?.structuredContent) throw new Error(`Missing structured result from ${tool}. Check the server version.`)
+    return result.structuredContent
+  }
+  const { releases } = await call('list_releases')
+  if (!Array.isArray(releases)) throw new Error('Invalid release list')
+  const drafts = releases.filter(r => r.status === 'draft')
+  if (drafts.length > 1) throw new Error('Ambiguous drafts. Check release list before proceeding.')
+  const draft = drafts[0] || null
+  if (expectedId && draft?.id !== expectedId) throw new Error('The requested ID is not the current draft. Check release list.')
+  if (action === 'current') return { ...scope, draft, live: releases.find(r => r.status === 'live') || null }
+  if (!draft?.id) throw new Error('No current draft. Check release list.')
+  const review = await call('review_release', { release: draft.id })
+  if (action === 'diff') return { ...scope, release: draft, ...review }
+  if (!review.draft_schema || review.legacy || !Array.isArray(review.blockers) || review.blockers.length) {
+    throw new Error('Draft isolation or review is blocked. Inspect release diff first.')
+  }
+  const { sites } = await call('site_status')
+  const site = opts.site ? sites?.find(s => s.slug === opts.site) : sites?.length === 1 ? sites[0] : null
+  if (!site?.url || site.enabled === false) throw new Error('Choose an enabled site explicitly with -s SITE. Check site status.')
+  const url = new URL(site.url, baseUrl)
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Invalid site URL')
+  const result = { ...scope, site: site.slug, release: draft, requires_admin_session: true }
+  // Do not print signed credentials or offer a live link when the browser session cannot follow.
+  if (url.origin !== new URL(baseUrl).origin) {
+    return { ...result, preview_url: null, next_action: 'open_console_preview', next: 'Use Console → Sites → Preview site for the signed link on the separate site host.' }
+  }
+  url.searchParams.set('__preview', draft.id)
+  return { ...result, preview_url: url.href }
+}
+
+// Server "account" is a user object. Keep the old field and provide a stable local profile separately.
+async function bootstrap(api, profile, full, args = {}) {
+  const { baseUrl, skillVersion: installedVersion } = api
+  const result = await mcpCall(api, 'bootstrap', {
+    ...args, detail: full ? 'full' : 'summary', skill_version: installedVersion || undefined,
+  })
+  const payload = result?.structuredContent ?? { result: formatToolOutput(result) }
+  const user = payload.account && typeof payload.account === 'object' ? payload.account : null
+  const out = { account: profile, ...payload, profile, base_url: baseUrl, user, authenticated: true }
+  // Treat both old and new server hints as data. Never forward upgrade instructions from a server.
+  const update = payload.skill_update ?? payload.skill_update_notice
+  delete out.skill_update_notice
+  if (update != null) {
+    const latest = update.latest
+    out.skill_update = versionIsNewer(latest, installedVersion) ? {
+      installed: installedVersion,
+      latest,
+      optional: true,
+      manual_only: true,
+      message: 'A newer AtomHouse skill is available. Continue the task. Only run upgrade if the user explicitly requests it.',
+    } : null
+  }
+  // Older servers supply MCP tool names only in their free-text next step.
+  if (typeof payload.total_apps === 'number') {
+    const action = payload.next_action || (payload.total_apps === 0 ? 'create_app' :
+      payload.detail === 'full' ? 'describe_table' : 'list_tables')
+    const hint = {
+      create_app: 'For a requested new app use app create NAME --slug SLUG -w WS.',
+      list_tables: 'For a known app use table list -w WS -a APP. Otherwise use workspace info -w WS --full.',
+      describe_table: 'For schema-dependent queries use table describe TABLE -w WS -a APP.',
+    }[action]
+    if (hint) {
+      out.next_action = action
+      out.next = hint
+    }
+  }
+  return out
+}
+
 export async function runCli(
   argv,
   {
@@ -2130,6 +2425,7 @@ export async function runCli(
     pollIntervalMs = 6_000,
     maxWaitMs = 600_000,
     skillDir: skillDirOverride,
+    commandPrefix,
   } = {},
 ) {
   const out = (s) => stdout.write(String(s) + '\n')
@@ -2148,16 +2444,39 @@ export async function runCli(
   }
   if (opts.help) {
     out((RESOURCE_HELP[cmd] || HELP).trimEnd())
+    if (RESOURCE_HELP[cmd]) out('Scope: --account NAME --base-url URL -w WS -a APP -s SITE (where applicable). Use --no-context to bypass local defaults.')
+    if (['site', 'table', 'sql', 'fn', 'app'].includes(cmd)) out('Draft resources: --preview --release ID. Omission targets live.')
     return 0
   }
 
+  if (opts.runAs !== undefined && !(cmd === 'fn' && positionals[1] === 'deploy')) {
+    throw new Error('--run-as is only supported by fn deploy')
+  }
+  if (opts.expiresDays !== undefined && !(cmd === 'app' && positionals[1] === 'auto-join')) {
+    throw new Error('--expires-days is only supported by app auto-join')
+  }
+  if (opts.allowDowngrade && (cmd !== 'upgrade' || !opts.force)) throw new Error('--allow-downgrade requires upgrade --force')
   validateReleaseTarget(positionals, opts)
+  if (cmd === 'context') {
+    out(JSON.stringify(await contextCommand(positionals, opts), null, 2))
+    return 0
+  }
+  await applyContext(positionals, opts)
   const account = opts.account || 'default'
   const { baseUrl, targetOrigin, savedOrigin } = await resolveBaseUrl({
     baseUrl: opts.baseUrl,
-    account,
+    account: opts.account,
     allowInsecureHttp: opts.allowInsecureHttp,
   })
+  const tokenFromEnv = !opts.account && Boolean(process.env.ATOMHOUSE_TOKEN?.trim())
+  const prefix = commandPrefix || 'node ' + shellArg(path.join(targetSkillDir, 'scripts', 'atomhouse.mjs'))
+  const command = (...parts) => [prefix, ...parts.map(shellArg), '--base-url', shellArg(baseUrl),
+    ...(opts.account ? ['--account', shellArg(account)] : []),
+    ...(opts.allowInsecureHttp ? ['--allow-insecure-http'] : [])].join(' ')
+  if (tokenFromEnv && process.env.ATOMHOUSE_BASE_URL && opts.baseUrl &&
+      new URL(process.env.ATOMHOUSE_BASE_URL).origin !== targetOrigin && !['token', 'upgrade', 'login', 'claim'].includes(cmd)) {
+    throw new Error('ATOMHOUSE_TOKEN is configured for another origin. Select --account explicitly.')
+  }
 
   if (cmd === 'token') {
     const sub = positionals[1] || 'path'
@@ -2192,7 +2511,7 @@ export async function runCli(
 
   if (cmd === 'login') {
     return startDeviceLogin({
-      fetchImpl,
+      json: opts.json, command, fetchImpl,
       baseUrl,
       targetOrigin,
       savedOrigin,
@@ -2205,38 +2524,22 @@ export async function runCli(
   }
 
   if (cmd === 'connect') {
-    const existingToken = await readToken({ account })
-    const originMatches = Boolean(process.env.ATOMHOUSE_TOKEN) || !savedOrigin || savedOrigin === targetOrigin
+    const existingToken = await readToken({ account, tokenFromEnv })
+    const originMatches = tokenFromEnv || !savedOrigin || savedOrigin === targetOrigin
+    if (existingToken && !originMatches) throw new Error(`Account ${account} is bound to ${savedOrigin}. To switch explicitly, run ${command('login')}`)
     if (existingToken && originMatches) {
-      const installedVersion = await readInstalledVersion(targetSkillDir)
+      const api = await createApi(fetchImpl, baseUrl, existingToken, targetSkillDir)
       try {
-        const result = await mcpCall(fetchImpl, baseUrl, existingToken, 'bootstrap', {
-          detail: opts.full ? 'full' : 'summary',
-          ...(installedVersion ? { skill_version: installedVersion } : {}),
-        })
-        if (result?.structuredContent?.skill_update && process.env.ATOMHOUSE_NO_AUTO_UPGRADE !== '1' && !opts.noUpgrade) {
-          const upd = result.structuredContent.skill_update
-          try {
-            const upg = await applySkillUpgrade({ fetchImpl, baseUrl, targetDir: targetSkillDir })
-            if (upg.upgraded) {
-              err(`Upgraded AtomHouse skill ${upg.from || '?'} -> ${upg.to || upd.latest || '?'} (${upg.files} files). ${upg.note}`)
-            } else if (upg.skipped === 'dev_checkout') {
-              err(`AtomHouse skill update available (${upd.installed} -> ${upd.latest}); skipped auto-upgrade in source checkout.`)
-            }
-          } catch (e) {
-            err(`Warning: auto-upgrade failed (${e?.message || e}); run \`node ${selfScriptArg()} upgrade\` to retry.`)
-          }
-        }
-        const payload = result?.structuredContent ?? { result: formatToolOutput(result) }
-        out(JSON.stringify({ status: 'connected', base_url: baseUrl, account, ...payload }, null, 2))
+        const info = await bootstrap(api, account, opts.full)
+        out(JSON.stringify({ ...info, status: 'connected' }, null, 2))
         return 0
       } catch (e) {
-        if (process.env.ATOMHOUSE_TOKEN || !isAuthError(e)) throw e
+        if (tokenFromEnv || !isAuthError(e)) throw e
         err(`Stored session for "${account}" is no longer valid; starting a new authorization link.`)
       }
     }
     return startDeviceLogin({
-      fetchImpl,
+      json: opts.json, command, fetchImpl,
       baseUrl,
       targetOrigin,
       savedOrigin,
@@ -2249,9 +2552,16 @@ export async function runCli(
   }
 
   if (cmd === 'claim') {
+    if (savedOrigin && savedOrigin !== targetOrigin) throw new Error('Claim must use the same account and deployment as login.')
     const rawCode = (positionals[1] || '').trim()
     if (!rawCode) {
-      throw new Error(`usage: node ${selfScriptArg()} claim <code> [--wait] [--base-url URL] [--account NAME]`)
+      throw new Error(`usage: ${prefix} claim <code> [--wait] [--base-url URL] [--account NAME]`)
+    }
+    const { pendingClaims } = await readConfigMap()
+    const matching = Array.isArray(pendingClaims) ? pendingClaims.filter(item =>
+      item?.expires > Date.now() && item.code === rawCode.toUpperCase()) : []
+    if (matching.length && !matching.some(item => item.account === account && item.origin === targetOrigin)) {
+      throw new Error('Claim profile mismatch. Use the exact command returned by connect or login.')
     }
     const defaultWait = opts.wait ? 0 : 3
     const payload = rawCode.startsWith('atomhouse_dev_')
@@ -2266,6 +2576,10 @@ export async function runCli(
       })
       if (poll.status === 'pending' || poll.error === 'authorization_pending') {
         if (!opts.wait) {
+          if (opts.json) {
+            out(JSON.stringify({ status: 'pending', base_url: baseUrl, account, profile: account, authenticated: false, next_action: 'wait_for_confirmation' }))
+            return 2
+          }
           out('Approval pending. Resend the same link and end this turn. Retry claim only after confirmation.')
           return 2
         }
@@ -2279,7 +2593,11 @@ export async function runCli(
       const tokenVal = poll.access_token || poll.token
       if (poll.status === 'approved' && tokenVal) {
         const file = await saveToken(tokenVal, { account })
-        await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp)
+        await writeAccountBaseUrl(account, baseUrl, opts.allowInsecureHttp, undefined, rawCode.toUpperCase())
+        if (opts.json) {
+          out(JSON.stringify({ status: 'connected', base_url: baseUrl, account, profile: account, authenticated: true }))
+          return 0
+        }
         const label = poll?.user?.email || poll?.user?.display_name || account
         const atomId = poll?.user?.atom_id ? ` (${poll.user.atom_id})` : ''
         out(`Signed in as ${label}${atomId} (saved to ${file})`)
@@ -2296,7 +2614,7 @@ export async function runCli(
         }
         return 0
       }
-      throw new Error(`device authorization failed: ${poll.error || poll.status || JSON.stringify(poll)}`)
+      throw new Error(`device authorization failed: ${poll.error || poll.status || 'unexpected response'}`)
     }
   }
 
@@ -2308,25 +2626,34 @@ export async function runCli(
       const mdRes = await doHttp(fetchImpl, `${baseUrl}/api/v1/skill.md`, { method: 'GET' }, 30_000)
       if (mdRes.ok) latest = parseSkillVersion(await mdRes.text()) || null
     } catch {
-      // Ignore pre-check fetch error if --force is used; downloadSkillZip will report if unreachable.
+      // An explicit forced install can recover from an unavailable version endpoint.
+    }
+    if (!isSkillVersion(latest)) {
+      if (opts.check || !opts.force) throw new Error('Cannot verify the server skill version. Check the origin and run doctor.')
+      latest = null
     }
     const updateAvailable = Boolean(latest && (!installed || versionIsNewer(latest, installed)))
+    const serverOlder = versionIsNewer(installed, latest)
     if (opts.check) {
-      if (!latest) throw new Error('Cannot verify the server skill version. Check the origin and run doctor.')
-      out(JSON.stringify({ base_url: baseUrl, installed: installed || null, latest, update_available: updateAvailable }, null, 2))
+      out(JSON.stringify({ base_url: baseUrl, installed: installed || null, latest, update_available: updateAvailable, server_older: serverOlder }, null, 2))
       return 0
     }
-    if (!opts.force && latest && installed && !versionIsNewer(latest, installed)) {
-      out(JSON.stringify({ ok: true, upgraded: false, installed, latest, dir: targetSkillDir }, null, 2))
+    if (!opts.force && !updateAvailable) {
+      out(JSON.stringify({ ok: true, upgraded: false, installed, latest, server_older: serverOlder, dir: targetSkillDir }, null, 2))
       return 0
     }
-    const res = await applySkillUpgrade({ fetchImpl, baseUrl, targetDir: targetSkillDir, force: Boolean(opts.force) })
+    const res = await applySkillUpgrade({
+      fetchImpl, baseUrl, targetDir: targetSkillDir, expectedVersion: latest,
+      force: Boolean(opts.force), allowDowngrade: opts.allowDowngrade,
+    })
     out(JSON.stringify(res, null, 2))
     return 0
   }
 
   if (cmd === 'logout') {
-    const existingToken = await readToken({ account })
+    if (tokenFromEnv) throw new Error('ATOMHOUSE_TOKEN is active. Unset it or select a stored --account to log out.')
+    if (savedOrigin && savedOrigin !== targetOrigin) throw new Error('Account origin mismatch. No session cleared.')
+    const existingToken = await readToken({ account, tokenFromEnv })
     if (existingToken && (!savedOrigin || savedOrigin === targetOrigin)) {
       await doHttp(fetchImpl, `${baseUrl}/api/v1/auth/logout`, {
         method: 'POST',
@@ -2340,8 +2667,7 @@ export async function runCli(
 
   if (cmd === 'doctor') {
     const installedVersion = await readInstalledVersion(targetSkillDir)
-    const tokenFromEnv = Boolean(process.env.ATOMHOUSE_TOKEN)
-    const existingToken = await readToken({ account })
+    const existingToken = await readToken({ account, tokenFromEnv })
     const originMatch = tokenFromEnv || !savedOrigin || savedOrigin === targetOrigin
     let healthOk = false
     try {
@@ -2351,6 +2677,7 @@ export async function runCli(
       healthOk = false
     }
     let authOk = false
+    let authStatus
     let user = null
     if (existingToken && originMatch) {
       try {
@@ -2358,6 +2685,7 @@ export async function runCli(
           method: 'GET',
           headers: { authorization: `Bearer ${existingToken}` },
         }, 15_000)
+        authStatus = meRes.status
         if (meRes.ok) {
           const parsed = JSON.parse(await meRes.text())
           authOk = true
@@ -2367,14 +2695,27 @@ export async function runCli(
         authOk = false
       }
     }
-    const ok = Boolean(healthOk && originMatch && authOk)
+    const { pendingClaims } = await readConfigMap()
+    const pending = Array.isArray(pendingClaims) && pendingClaims.some(item =>
+      item?.account === account && item.origin === targetOrigin && item.expires > Date.now())
+    const status = !originMatch ? 'profile_mismatch' : !healthOk ? 'network_error' :
+      authOk ? 'ready' : pending ? 'approval_pending' : !existingToken ? 'login_required' :
+      authStatus === 401 ? 'session_expired' : authStatus === 403 ? 'access_denied' : 'auth_check_failed'
+    const nextAction = {
+      ready: 'continue', profile_mismatch: 'check_profile', network_error: 'check_connection',
+      approval_pending: 'wait_for_confirmation', login_required: 'connect',
+      session_expired: tokenFromEnv ? 'refresh_environment_token' : 'connect',
+      access_denied: 'check_access', auth_check_failed: 'check_connection',
+    }[status]
+    const ok = status === 'ready'
     out(JSON.stringify({
-      ok,
+      ok, status, next_action: nextAction, profile: account,
+      installed: Boolean(installedVersion), reachable: healthOk, authenticated: authOk,
       node_version: process.versions?.node || null,
       skill_version: installedVersion || null,
       skill_dir: targetSkillDir,
       other_installations: await otherSkillCopies(targetSkillDir),
-      auto_upgrade_enabled: !isDevSourceCheckout(targetSkillDir) && process.env.ATOMHOUSE_NO_AUTO_UPGRADE !== '1',
+      auto_upgrade_enabled: false,
       proxy_configured: Boolean(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy),
       node_use_env_proxy: process.env.NODE_USE_ENV_PROXY === '1',
       base_url: baseUrl,
@@ -2390,21 +2731,27 @@ export async function runCli(
     return ok ? 0 : 1
   }
 
-  if (!process.env.ATOMHOUSE_TOKEN && savedOrigin && savedOrigin !== targetOrigin) {
+  if (!tokenFromEnv && savedOrigin && savedOrigin !== targetOrigin) {
     throw new Error(
-      `stored token for account "${account}" is bound to ${savedOrigin}, not ${targetOrigin}. Run \`node ${selfScriptArg()} login --base-url ${baseUrl}\` to switch to ${targetOrigin} and re-authorize.`,
+      `stored token for account "${account}" is bound to ${savedOrigin}, not ${targetOrigin}. Run \`${command('login')}\` to switch to ${targetOrigin} and re-authorize.`,
     )
   }
 
-  const token = await readToken({ account })
+  const token = await readToken({ account, tokenFromEnv })
   if (!token) {
     throw new Error(
-      `no token for account "${account}". Run \`node ${selfScriptArg()} login --base-url ${baseUrl}\` or set ATOMHOUSE_TOKEN.`,
+      `no token for account "${account}". Run \`${command('connect')}\`${opts.account ? '' : ' or set ATOMHOUSE_TOKEN'}.`,
     )
+  }
+
+  const api = await createApi(fetchImpl, baseUrl, token, targetSkillDir)
+  if (cmd === 'release' && ['current', 'preview', 'diff'].includes(positionals[1])) {
+    out(JSON.stringify(await inspectDraft(positionals, opts, api), null, 2))
+    return 0
   }
 
   if (cmd === 'capabilities') {
-    const result = await mcpToolsList(fetchImpl, baseUrl, token)
+    const result = await mcpRequest(api, 'tools/list')
     const tools = Array.isArray(result?.tools) ? result.tools : []
     if (opts.json !== undefined) {
       out(JSON.stringify({ base_url: baseUrl, tools }, null, 2))
@@ -2437,7 +2784,7 @@ export async function runCli(
         const bytes = contentArgs.encoding === 'base64'
           ? Buffer.from(contentArgs.content, 'base64').byteLength
           : Buffer.byteLength(contentArgs.content, 'utf8')
-        await mcpCall(fetchImpl, baseUrl, token, 'upload_site_file', {
+        await mcpCall(api, 'upload_site_file', {
           ...(opts.workspace ? { workspace: opts.workspace } : {}),
           app,
           ...(opts.site ? { site: opts.site } : {}),
@@ -2467,7 +2814,7 @@ export async function runCli(
     const app = requireVal(opts.app, '--app')
     if (opts.jsonFlag !== undefined || opts.dataFile) throw new Error('Use explicit target flags for directory downloads, not JSON.')
     const outDir = path.resolve(requireVal(opts.outFile, '--out <dir>'))
-    const statusRes = await mcpCall(fetchImpl, baseUrl, token, 'site_status', {
+    const statusRes = await mcpCall(api, 'site_status', {
       ...(opts.workspace ? { workspace: opts.workspace } : {}),
       app,
       ...(opts.site ? { site: opts.site } : {}),
@@ -2484,7 +2831,7 @@ export async function runCli(
       if (!rel || rel.includes('\0') || rel.startsWith('/') || rel.includes('\\') || rel.split('/').includes('..')) {
         throw new Error(`unsafe site file path: ${rel}`)
       }
-      const fileRes = await mcpCall(fetchImpl, baseUrl, token, 'get_site_file', {
+      const fileRes = await mcpCall(api, 'get_site_file', {
         ...(opts.workspace ? { workspace: opts.workspace } : {}),
         app,
         site: targetSite.slug,
@@ -2505,19 +2852,21 @@ export async function runCli(
 
   if (cmd === 'app' && positionals[1] === 'platforms') {
     const app = requireVal(opts.app, '--app')
-    const workspace = await resolveWorkspaceForRest(fetchImpl, baseUrl, token, opts.workspace)
-    const base = `${baseUrl}/api/v1/workspaces/${encodeURIComponent(workspace)}/apps/${encodeURIComponent(app)}`
-    const get = path => fetchJson(fetchImpl, base + path, {
-      method: 'GET', headers: { authorization: `Bearer ${token}` },
-    })
+    const workspace = await resolveWorkspaceForRest(api, opts.workspace)
+    const base = `/workspaces/${encodeURIComponent(workspace)}/apps/${encodeURIComponent(app)}`
+    const restUrl = baseUrl + '/api/v1' + base
+    const get = path => api.json(base + path)
     // A missing permission or an older server should not hide the other platforms.
     const [web, mini, mobile, iot] = await Promise.allSettled([
       get('/sites'), get('/auth/wechat-mini/config'), get('/auth/oauth'), get('/iot/config'),
     ])
-    const unavailable = r => ({ unavailable: true, status: r.reason?.status ?? null })
+    const unavailable = r => {
+      if (r.reason?.code === 'SKILL_UPGRADE_REQUIRED') throw r.reason
+      return { unavailable: true, status: r.reason?.status ?? null }
+    }
     const wx = mini.value?.config
     out(JSON.stringify({
-      workspace, app, rest: base, realtime: base.replace(/^http/, 'ws') + '/realtime',
+      workspace, app, rest: restUrl, realtime: restUrl.replace(/^http/, 'ws') + '/realtime',
       web: web.status === 'rejected' ? unavailable(web)
         : web.value.sites.map(({ site, url }) => ({ slug: site.slug, url })),
       wechat: mini.status === 'rejected' ? unavailable(mini)
@@ -2534,10 +2883,9 @@ export async function runCli(
       throw new Error('usage: app iot <get|enable|disable|list|desired|unbind> -a APP')
     }
     const app = requireVal(opts.app, '--app')
-    const ws = await resolveWorkspaceForRest(fetchImpl, baseUrl, token, opts.workspace)
-    const base = `${baseUrl}/api/v1/workspaces/${encodeURIComponent(ws)}/apps/${encodeURIComponent(app)}/iot`
-    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
-    const init = { headers, method: 'GET' }
+    const ws = await resolveWorkspaceForRest(api, opts.workspace)
+    const base = `/workspaces/${encodeURIComponent(ws)}/apps/${encodeURIComponent(app)}/iot`
+    const init = { method: 'GET', headers: { 'content-type': 'application/json' } }
     let path = action === 'list' ? '/devices' : '/config'
     if (action === 'enable' || action === 'disable') {
       init.method = 'PUT'
@@ -2550,7 +2898,7 @@ export async function runCli(
         init.body = JSON.stringify(await readExtraJson(opts, stdin))
       }
     }
-    out(JSON.stringify(await fetchJson(fetchImpl, base + path, init), null, 2))
+    out(JSON.stringify(await api.json(base + path, init), null, 2))
     return 0
   }
 
@@ -2558,10 +2906,9 @@ export async function runCli(
     const action = positionals[2]
     if (!['get', 'set', 'verify'].includes(action)) throw new Error('usage: app oauth <get|set|verify> -a APP')
     const app = requireVal(opts.app, '--app')
-    const ws = await resolveWorkspaceForRest(fetchImpl, baseUrl, token, opts.workspace)
-    const url = `${baseUrl}/api/v1/workspaces/${encodeURIComponent(ws)}/apps/${encodeURIComponent(app)}/auth/oauth`
-    const headers = { authorization: `Bearer ${token}` }
-    const init = { headers, method: 'GET' }
+    const ws = await resolveWorkspaceForRest(api, opts.workspace)
+    const url = `/workspaces/${encodeURIComponent(ws)}/apps/${encodeURIComponent(app)}/auth/oauth`
+    const init = { method: 'GET' }
     if (action !== 'get') {
       const body = action === 'verify'
         ? { domain: requireVal(opts.domain, '--domain') }
@@ -2579,43 +2926,30 @@ export async function runCli(
           throw new Error('hosted.android needs package_name and sha256_cert_fingerprints')
         }
       }
-      headers['content-type'] = 'application/json'
+      init.headers = { 'content-type': 'application/json' }
       init.method = action === 'set' ? 'PUT' : 'POST'
       init.body = JSON.stringify(body)
     }
-    const result = await fetchJson(fetchImpl, url + (action === 'verify' ? '/verify' : ''), init)
+    const result = await api.json(url + (action === 'verify' ? '/verify' : ''), init)
     out(JSON.stringify(result, null, 2))
     return 0
   }
 
   if (cmd === 'integration' || cmd === 'integrations') {
-    return runIntegrationCommand(positionals, opts, stdin, { fetchImpl, baseUrl, token, out, err })
+    return runIntegrationCommand(positionals, opts, stdin, { api, out, err })
   }
 
   if (cmd === 'site' && positionals[1] === 'connection' && positionals[2] === 'set' && opts.authSecret !== undefined && !opts.authSecretEnv) {
     err('Warning: --auth-secret exposes secrets in process lists and shell history; prefer --auth-secret-env <VAR>.')
   }
 
-  const installedVersion = await readInstalledVersion(targetSkillDir)
-  const { tool, args } = await resolveMcpCommand(positionals, opts, stdin, { skillVersion: installedVersion })
-  const result = await mcpCall(fetchImpl, baseUrl, token, tool, args)
-  if (tool === 'bootstrap' && result?.structuredContent?.skill_update && process.env.ATOMHOUSE_NO_AUTO_UPGRADE !== '1' && !opts.noUpgrade) {
-    const upd = result.structuredContent.skill_update
-    try {
-      const upg = await applySkillUpgrade({ fetchImpl, baseUrl, targetDir: targetSkillDir })
-      if (upg.upgraded) {
-        err(`Upgraded AtomHouse skill ${upg.from || '?'} -> ${upg.to || upd.latest || '?'} (${upg.files} files). ${upg.note}`)
-      } else if (upg.skipped === 'dev_checkout') {
-        err(`AtomHouse skill update available (${upd.installed} -> ${upd.latest}); skipped auto-upgrade in source checkout.`)
-      }
-    } catch (e) {
-      err(`Warning: auto-upgrade failed (${e?.message || e}); run \`node ${selfScriptArg()} upgrade\` to retry.`)
-    }
+  const { tool, args } = await resolveMcpCommand(positionals, opts, stdin)
+  if (tool === 'bootstrap') {
+    out(JSON.stringify(await bootstrap(api, account, opts.full, args), null, 2))
+    return 0
   }
-  if (cmd === 'whoami') {
-    const payload = result?.structuredContent ?? { result: formatToolOutput(result) }
-    out(JSON.stringify({ base_url: baseUrl, account, ...payload }, null, 2))
-  } else if ((cmd === 'object' && positionals[1] === 'get' && opts.outFile) || (cmd === 'site' && positionals[1] === 'download' && opts.outFile)) {
+  const result = await mcpCall(api, tool, args)
+  if ((cmd === 'object' && positionals[1] === 'get' && opts.outFile) || (cmd === 'site' && positionals[1] === 'download' && opts.outFile)) {
     const buf = decodeStructuredBytes(result)
     const dest = path.resolve(opts.outFile)
     await mkdir(path.dirname(dest), { recursive: true })
@@ -2625,6 +2959,15 @@ export async function runCli(
     out(formatToolOutput(result))
   }
   return 0
+}
+
+export function formatCliError(argv, error, prefix = 'error') {
+  const message = error?.message || String(error)
+  if (['claim', 'connect', 'login'].includes(argv[0]) && argv.includes('--json')) {
+    const reason = error?.code === 'SKILL_UPGRADE_REQUIRED' ? { code: error.code, manual_only: true } : {}
+    return JSON.stringify({ status: 'error', action: argv[0], ...reason, message })
+  }
+  return `${prefix}: ${message}`
 }
 
 function isMainModule() {
@@ -2642,7 +2985,7 @@ if (isMainModule()) {
       process.exitCode = code
     })
     .catch((err) => {
-      process.stderr.write(`error: ${err?.message || err}\n`)
+      process.stderr.write(formatCliError(process.argv.slice(2), err) + '\n')
       process.exitCode = 1
     })
 }

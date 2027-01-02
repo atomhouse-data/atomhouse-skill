@@ -2,6 +2,8 @@
 
 Use this workflow for Swift, Kotlin, Flutter and React Native. The app talks directly to AtomHouse over HTTPS and WSS. Each person signs in with an AtomHouse account. Use the Agent CLI only on the development machine. Never ship an Agent session, PAT, app credential, client secret or login password. No published Site is required.
 
+A simulator or local build still calls the configured backend. For preview-only work, use fixtures or a test backend and [test draft functions separately](releases.md). OAuth settings are live.
+
 ## One product, one shared backend
 
 For a CRM with a Web dashboard, WeChat Mini Program and native clients, use the same `-w acme -a crm` for all four. Run `node "$CLI" app platforms -w acme -a crm` to inspect the current setup. A write to the orders table is available on every platform with read permission. Refresh the view or subscribe to changes. The workspace and app identify the backend. Configure the callback identities before sign-in. There is no client secret to embed in the app.
@@ -10,7 +12,7 @@ Use the same AtomHouse account on Web, iOS and Android. For private records, [li
 
 ## Set up the backend
 
-1. Run `node "$CLI" workspace info --full`. Reuse the requested workspace and app or create one with `app create`. Configure tables, roles, row policies and functions through the CLI. See [access.md](access.md) and [functions.md](functions.md). Give end users the minimum role needed.
+1. For an existing app, check `node "$CLI" app platforms -w WS -a APP` and reuse its backend. Use `app create` only for a new app. Configure tables, roles, row policies and functions through the CLI. See [access.md](access.md) and [functions.md](functions.md). Give end users the minimum role needed.
 2. Open App settings → Connected platforms → OAuth sign-in or run `node "$CLI" app oauth get -w acme -a crm`. Preserve the complete custom list in `redirect_uris`. When present, `hosted` replaces both platform associations. Omitting it preserves them. Sending `{}` as its value clears both. Changing identities revokes sessions on the shared hosted callback.
 
 ### AtomHouse hosted links
