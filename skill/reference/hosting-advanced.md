@@ -61,6 +61,8 @@ node "$CLI" site entry reset -w WS -a myapp
 
 Supported JSON fields: `mode` (`light` | `dark`), `layout` (`center` | `split`), `radius` (`sharp` | `rounded` | `soft`), `accent`, `background`, `background_secondary`, `card_bg`, `border_color` (strict `#RRGGBB`), `eyebrow` (<= 40 chars), `headline` (<= 80 chars, login/register/request only), `subtitle` (<= 240 chars), `highlights` (up to 4 items, <= 80 chars each), `logo_emoji` (<= 8 chars), `logo_data_uri` (PNG/JPEG/WebP base64 <= 64 KiB; SVG is rejected), and `backdrop_html` (static decorative HTML/CSS <= 64 KiB).
 
-Security constraints:
+Security & performance notes:
+- Plan requirement: when plan enforcement is enabled, site entry customization requires Personal Pro (`pro`) or above (`enterprise`), or an active/trial Team/Enterprise organization workspace. Basic (`free`) and Standard (`basic`) workspaces can still reset to `{}`.
 - All text fields are HTML-escaped. The authorization consent screen's main heading cannot be replaced.
 - `backdrop_html` forbids `<script>`, `<iframe>`, `<object>`, `<embed>`, `<form>`, `<meta>`, `<base>`, `javascript:`, and remote URLs (`http://`, `https://`, `//`). It renders inside an isolated `sandbox=""` `data:` iframe with `default-src 'none'; style-src 'unsafe-inline'; img-src data:;`.
+- Performance: avoid large `filter: blur(...)`, `mix-blend-mode`, and dozens of layered CSS `radial-gradient()` tiles (they stall first paint and spike CPU on Retina screens). Prefer soft multi-stop CSS gradients and tiled `data:image/svg+xml;base64,...` textures.
