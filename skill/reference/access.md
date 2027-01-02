@@ -131,12 +131,20 @@ node "$CLI" workspace member remove -w WS --user-id TEST_ID
 node "$CLI" workspace test-account return -w WS
 ```
 
-## 5. Common HTTP / MCP Errors
+## 5. Multi-Identity Browser Verification Checklist
+
+Before declaring a published site done, verify in a real browser against the HTTPS site URL:
+1. **Admin / Owner**: sign in cleanly, load data (`GET /tables/.../rows` and any `POST /fn/*` query), and verify one write succeeds without `403` CSRF errors.
+2. **Normal Member / Restricted Role**: verify allowed views load, disallowed actions return a clear permission message (`403`, not `details.reason === "csrf"`), and switching accounts uses `switch=1` rather than reloading in a loop.
+3. **Signed-out / Guest**: if the site is public, verify only `guest`-permitted reads/inserts work; if login is required, verify the sign-in screen appears cleanly without infinite redirects.
+
+## 6. Common HTTP / MCP Errors
 
 | Code | Meaning | Typical Fix |
 |---|---|---|
-| `401` | Missing/expired token or session | For the Agent follow [connection steps](../INSTALL.md). In the app check the user session and cookie or bearer flow. |
-| `403` | Insufficient workspace/app role, or `x-csrf-token` missing on browser write | Assign narrower/appropriate role, or include `x-csrf-token` |
+| `401` | Missing/expired token or session | For the Agent follow [connection steps](../INSTALL.md). In the app show sign-in (`atomhouse.auth.login()`). |
+| `403` (`details.reason === "csrf"`) | Missing, unprefixed, or stale `x-csrf-token` | Use `/_atomhouse/sdk.js`, or prefer `__Host-atomhouse_csrf` and refresh `/api/v1/auth/me` once before retrying. |
+| `403` (permission denied) | Insufficient workspace/app role | Assign narrower/appropriate role, or offer a switch-account button; do not reload-loop. |
 | `404` | Unknown app, table, site, or release | Confirm the target and use `table list -w WS -a APP` for a missing table |
 | `409` | Slug/key conflict or duplicate primary key | Use a distinct slug or `table update` instead of `insert` |
 | `422` | Validation error (schema, SQL syntax, missing required arg) | Run `table describe` and check types/constraints |

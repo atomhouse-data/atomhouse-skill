@@ -11,10 +11,49 @@ For iOS, Android, Flutter and React Native use [mobile-app.md](mobile-app.md) fo
 
 Always use relative paths under `BASE = "/api/v1/workspaces/{ws}/apps/{app}"` (without a **trailing** `/api`; note that `app create`'s `api_url` ends in `/api` for schema discovery — never use it as `BASE` or requests will 404). Never hardcode a hostname like `http://localhost:...` or `https://atomhouse.cn`, so the site works on any custom domain too.
 
-### Session cookies and CSRF for browser sessions
+### Recommended: Built-in Frontend SDK (`/_atomhouse/sdk.js`)
 
+Published AtomHouse sites serve a zero-dependency, strict-CSP-safe SDK at `/_atomhouse/sdk.js` on every subdomain, custom domain, and self-hosted host. **Prefer the SDK** so generated apps never hand-roll cookie parsing, `__Host-` CSRF handling, login redirects, or 401/403 error classification:
+
+```html
+<script src="/_atomhouse/sdk.js" data-ws="WS" data-app="APP"></script>
+<script>
+  async function boot() {
+    const me = await atomhouse.auth.me()
+    if (!me.authenticated) {
+      showSignIn(() => atomhouse.auth.login())
+      return
+    }
+    const access = await atomhouse.access()
+    try {
+      const students = await atomhouse.fn('records', {})
+      render(me.user, access.roleName, students)
+    } catch (err) {
+      if (err.isAuthExpired) {
+        showSignIn(() => atomhouse.auth.login())
+      } else if (err.isForbidden) {
+        showNoPermission(err.message, () => atomhouse.auth.login({ switchAccount: true }))
+      } else {
+        showError(err.message)
+      }
+    }
+  }
+</script>
+```
+
+What the SDK handles automatically:
+- **Cookie & CSRF**: prefers `__Host-` prefixed cookies (`__Host-atomhouse_csrf__<app>`, `__Host-atomhouse_csrf`) and falls back to unprefixed names; sends `x-csrf-token` on every non-GET/HEAD request — including **`POST /fn/{name}`** (even for read queries), `POST /query`, `POST /ai`, and writes.
+- **Stale CSRF recovery**: if a cookie-authenticated write returns `403` with `error.details.reason === 'csrf'`, the SDK refreshes `/api/v1/auth/me` **once** and retries the request once (never loops).
+- **Clear error flags**: `err.isAuthExpired` (`401`), `err.isCsrfError` (`403` CSRF), and `err.isForbidden` (`403` permission denied). Never auto-calls `location.reload()` on error.
+- **Cloud vs. self-hosted sign-in**: `atomhouse.auth.login()` routes to `/api/v1/site-auth?return=...` on subdomain/custom-domain sites and `/app/#/login` on `/site/{ws}/{site}/` path-based self-hosted deployments. Pass `{ switchAccount: true }` to let a user with no permission switch accounts.
+- **Data helpers**: `atomhouse.rows(table, query)`, `atomhouse.insert(table, objOrArray)`, `atomhouse.update(table, pk, values)`, `atomhouse.remove(table, pk)`, `atomhouse.query(sql)`, `atomhouse.fn(name, payload, opts)`, `atomhouse.ai(payload)`, `atomhouse.upload(file, { key })`, `atomhouse.objectUrl(key)`, and `atomhouse.realtimeUrl()`.
+
+### Raw `fetch` fallback (session cookies and CSRF)
+
+If you cannot load `/_atomhouse/sdk.js`:
 - Use `credentials: 'include'` for session requests. For deliberately anonymous calls see the guest example below.
-- Send `x-csrf-token` on every cookie-authenticated write (`POST`, `PATCH`, `DELETE`). **Never** use a naive regex like `/[^=]*_csrf=/`: when multiple AtomHouse instances share a host, `document.cookie` holds multiple CSRF cookies and guessing picks a dead one (`CSRF token mismatch`).
+- Send `x-csrf-token` on **every** cookie-authenticated non-GET/HEAD request (`POST`, `PATCH`, `PUT`, `DELETE`) — including **`POST /fn/{name}`** (even when the function only reads data!), `POST /query`, and `POST /ai`. **Never** use a naive regex like `/[^=]*_csrf=/`.
+- On HTTPS deployments, cookies use the `__Host-` prefix (`__Host-atomhouse_csrf`). Always check `__Host-` cookies **before** unprefixed ones.
 - Use `GET /tables/{table}/rows` for reads and filtering so searches need no CSRF header.
 
 ```js
@@ -28,17 +67,19 @@ function readCookie(name) {
 function csrfToken() {
   // Set the exact configured prefix when several instances share this host.
   const prefix = ''
-  const scoped = readCookie(`${prefix}atomhouse_csrf__${APP}`)
-  const token = scoped || readCookie(`${prefix}atomhouse_csrf`)
-  if (!token) throw new Error('Missing CSRF cookie. Check the session and instance prefix.')
-  return token
+  return (
+    readCookie(`__Host-${prefix}atomhouse_csrf__${APP}`) ||
+    readCookie(`__Host-${prefix}atomhouse_csrf`) ||
+    readCookie(`${prefix}atomhouse_csrf__${APP}`) ||
+    readCookie(`${prefix}atomhouse_csrf`)
+  )
 }
 
 const rowsToObjects = ({ columns, rows }) =>
   rows.map((r) => Object.fromEntries(columns.map((c, i) => [typeof c === 'string' ? c : c.name, r[i]])))
 
 // JSON endpoints only. Read downloads with response.blob() or response.text().
-async function api(path, { method = 'GET', body, headers = {} } = {}) {
+async function api(path, { method = 'GET', body, headers = {}, _retried = false } = {}) {
   const isWrite = method !== 'GET' && method !== 'HEAD'
   const init = { method, credentials: 'include', headers: { ...headers } }
   if (isWrite) init.headers['x-csrf-token'] = csrfToken()
@@ -51,14 +92,31 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
   const res = await fetch(`${BASE}${path}`, init)
   if (!res.ok) {
     const detail = await res.json().catch(() => null)
-    const error = new Error(detail?.error?.message || `HTTP ${res.status}`)
+    const msg = detail?.error?.message || `HTTP ${res.status}`
+    const isCsrf = res.status === 403 && (detail?.error?.details?.reason === 'csrf' || /csrf/i.test(msg))
+    if (isWrite && isCsrf && !_retried) {
+      await fetch('/api/v1/auth/me', { credentials: 'include' })
+      return api(path, { method, body, headers, _retried: true })
+    }
+    const error = new Error(msg)
     error.status = res.status
+    error.isAuthExpired = res.status === 401
+    error.isCsrfError = isCsrf
+    error.isForbidden = res.status === 403 && !isCsrf
     throw error
   }
   if (res.status === 204) return null
   return res.json()
 }
 ```
+
+### Error handling matrix (never loop `location.reload()`)
+
+| Response | Meaning | Frontend action |
+|---|---|---|
+| `401` | Not signed in or session expired | Show sign-in button pointing to `atomhouse.auth.login()` (or `/api/v1/site-auth?return=...`). |
+| `403` with `error.details.reason === "csrf"` | Missing, stale, or mismatched `x-csrf-token` | Refresh `/api/v1/auth/me` once and retry once (automatic in `/_atomhouse/sdk.js`). |
+| `403` without CSRF reason | Insufficient workspace or app role | Show a clear "no permission" view with a switch-account button (`atomhouse.auth.login({ switchAccount: true })`). Do **not** blindly reload the page. |
 
 ### Identity, Hosted Cloud SSO & Logout
 
